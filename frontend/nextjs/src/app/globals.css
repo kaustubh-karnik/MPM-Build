@@ -1,5 +1,8 @@
 :root {
   color-scheme: light;
+  --font-heading: "Syne";
+  --font-body: "DM Sans";
+  --font-mono: "JetBrains Mono";
   --bg-base: #faf8f4;
   --surface: #ffffff;
   --surface-elevated: #f5f3ef;

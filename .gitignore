@@ -26,6 +26,7 @@ yarn-error.log*
 out/
 .swc/
 *.tsbuildinfo
+.env
 .env.local
 .env.*.local
 
