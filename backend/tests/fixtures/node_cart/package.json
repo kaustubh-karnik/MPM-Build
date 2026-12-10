@@ -1,0 +1,9 @@
+{
+  "name": "node-cart-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MPM test fixture: coupon is applied to shipping as well as items (known bug).",
+  "scripts": {
+    "test": "node --test test/"
+  }
+}

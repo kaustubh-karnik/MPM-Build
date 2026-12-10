@@ -1,0 +1,20 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+# Fixture repos contain their own (intentionally failing) tests; never collect them.
+norecursedirs = ["tests/fixtures", ".venv", "__pycache__"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["tests/fixtures"]
+
+[tool.ruff.lint]
+# Code written for v2 is held to the full rule set. The retrieval modules kept from v0.1 are
+# only checked for real errors until they are refactored; see per-file-ignores below.
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501", "B008"]  # long lines; FastAPI's Depends() in defaults
+
+[tool.ruff.lint.per-file-ignores]
+"app/retrieval/**" = ["E", "F401", "F541", "F841", "I", "B", "UP"]
+"migrations/versions/**" = ["I"]

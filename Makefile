@@ -1,13 +1,27 @@
-.PHONY: help install-backend install-backend-global install-backend-venv install-frontend install-all run-backend run-frontend run-all
+.PHONY: help sandbox-image up down logs ps build env test test-backend eval lint lint-backend lint-frontend install-backend install-backend-global install-backend-venv install-frontend install-all run-backend run-frontend run-all
 
 ifeq ($(OS),Windows_NT)
 BACKEND_VENV_PYTHON := backend/.venv/Scripts/python.exe
+PYTHON := python
 else
 BACKEND_VENV_PYTHON := backend/.venv/bin/python
+PYTHON := python3
 endif
 
 help:
-	@echo "Available targets:"
+	@echo "Docker (recommended):"
+	@echo "  make env                    Create .env from .env.example with generated secrets"
+	@echo "  make up                     Build and start MPM (http://localhost:3000)"
+	@echo "  make sandbox-image          Build the image agent sandboxes run in (make up does this)"
+	@echo "  make down / logs / ps       Stop / follow logs / list services"
+	@echo ""
+	@echo "Checks:"
+	@echo "  make test                   Backend tests"
+	@echo "  make lint                   Backend (ruff) + frontend (tsc, eslint)"
+	@echo "  make eval                   Agent evals with the scripted model, checked against evals/baseline.json"
+	@echo "  make eval MODEL=openai:gpt-5.5 KEY=OPENAI_API_KEY RUNS=3   ... with a real model (KEY names an env var)"
+	@echo ""
+	@echo "Local development without Docker:"
 	@echo "  make install-backend        Install backend libs globally and in backend/.venv"
 	@echo "  make install-backend-global Install backend libs globally"
 	@echo "  make install-backend-venv   Create backend/.venv and install backend libs"
@@ -21,17 +35,73 @@ install-backend: install-backend-global install-backend-venv
 
 install-backend-global:
 	python -m pip install --upgrade pip
-	python -m pip install -r requirements.txt
+	python -m pip install -r backend/requirements.txt
 
 install-backend-venv:
 	python -m venv backend/.venv
 	$(BACKEND_VENV_PYTHON) -m pip install --upgrade pip
-	$(BACKEND_VENV_PYTHON) -m pip install -r requirements.txt
+	$(BACKEND_VENV_PYTHON) -m pip install -r backend/requirements-dev.txt
 
 install-frontend:
 	cd frontend/nextjs && npm install
 
 install-all: install-backend install-frontend
+
+# ---------------------------------------------------------------- Docker
+build:
+	docker compose build
+
+sandbox-image:
+	docker compose --profile build build sandbox-image
+
+up: sandbox-image
+	docker compose up -d --build
+	@echo "MPM is starting: http://localhost:3000"
+
+down:
+	docker compose down
+
+logs:
+	docker compose logs -f --tail=100
+
+ps:
+	docker compose ps
+
+# Creates .env with a random Postgres password and master key (never overwrites).
+env:
+	$(PYTHON) scripts/make_env.py
+
+# ---------------------------------------------------------------- Checks
+test: test-backend
+
+lint: lint-backend lint-frontend
+
+MODEL ?= scripted
+RUNS ?= 1
+EVAL_ARGS = --model $(MODEL) --runs $(RUNS) $(if $(KEY),--api-key-env $(KEY)) $(if $(BASE_URL),--base-url $(BASE_URL)) $(if $(TASKS),--tasks $(TASKS)) $(if $(filter scripted,$(MODEL)),--check)
+
+ifeq ($(OS),Windows_NT)
+test-backend:
+	powershell -NoProfile -Command "Set-Location backend; ./.venv/Scripts/python.exe -m pytest -q"
+
+eval:
+	powershell -NoProfile -Command "Set-Location backend; ./.venv/Scripts/python.exe -m evals.run $(EVAL_ARGS)"
+
+lint-backend:
+	powershell -NoProfile -Command "Set-Location backend; ./.venv/Scripts/python.exe -m ruff check ."
+else
+test-backend:
+	cd backend && .venv/bin/python -m pytest -q
+
+eval:
+	cd backend && .venv/bin/python -m evals.run $(EVAL_ARGS)
+
+lint-backend:
+	cd backend && .venv/bin/python -m ruff check .
+endif
+
+lint-frontend:
+	cd frontend/nextjs && npx tsc --noEmit && npm run lint
 
 ifeq ($(OS),Windows_NT)
 run-backend:

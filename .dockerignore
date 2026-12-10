@@ -1,0 +1,24 @@
+.git
+**/.git
+**/node_modules
+**/.venv
+**/venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.ruff_cache
+**/.next
+
+# Secrets and local state never go into images.
+**/.env
+**/.env.*
+!.env.example
+.mpm-data
+projects
+
+# Local logs / editor files
+**/*.log
+.vscode
+.idea
+.claude
+.agents

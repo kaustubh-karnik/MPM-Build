@@ -1,0 +1,191 @@
+# MPM Build: self-hosted AI coding agent.
+#
+#   cp .env.example .env      # then set MPM_POSTGRES_PASSWORD (and optionally MPM_HOST_PROJECTS_DIR)
+#   docker compose up -d --build
+#   open http://localhost:3000
+#
+# The agent runs each session's commands in its own sandbox container (image built by
+# `make sandbox-image`), created through a restricted Docker socket proxy.
+#
+# Optional profiles:
+#   --profile ollama   local LLMs in a container (http://ollama:11434 from MPM)
+#   --profile caddy    HTTPS on a cloud VM: set MPM_DOMAIN and MPM_COOKIE_SECURE=true
+name: mpm
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: docker/api.Dockerfile
+  image: mpm-api:local
+  restart: unless-stopped
+  # Bootstrap settings (MPM_*). The file is optional; integrations are set in the UI.
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    MPM_DATABASE_URL: postgresql+psycopg://mpm:${MPM_POSTGRES_PASSWORD:?Set MPM_POSTGRES_PASSWORD in .env (see .env.example)}@postgres:5432/mpm
+    MPM_REDIS_URL: redis://redis:6379/0
+    MPM_DATA_DIR: /data
+    MPM_PROJECTS_DIR: /projects
+    MPM_MASTER_KEY: ${MPM_MASTER_KEY:-}
+    MPM_COOKIE_SECURE: ${MPM_COOKIE_SECURE:-false}
+    MPM_WORKSPACES_DIR: /workspaces
+    # Agent sandboxes: one container per session via the socket proxy below.
+    MPM_SANDBOX_DRIVER: ${MPM_SANDBOX_DRIVER:-docker}
+    MPM_SANDBOX_IMAGE: ${MPM_SANDBOX_IMAGE:-mpm-sandbox:latest}
+    MPM_DOCKER_HOST: tcp://socket-proxy:2375
+    MPM_SANDBOX_WORKSPACES_VOLUME: mpm_workspaces
+    MPM_HOST_PROJECTS_DIR: ${MPM_HOST_PROJECTS_DIR:-}
+  volumes:
+    - mpm-data:/data
+    - workspaces:/workspaces
+    # Your code on the host, visible to MPM at /projects.
+    - ${MPM_HOST_PROJECTS_DIR:-./projects}:/projects
+  extra_hosts:
+    # Lets containers reach LLM servers on the host (Ollama, LM Studio) on Linux too.
+    - host.docker.internal:host-gateway
+  networks:
+    - default
+    - docker-control
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    socket-proxy:
+      condition: service_started
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mpm
+      POSTGRES_PASSWORD: ${MPM_POSTGRES_PASSWORD:?Set MPM_POSTGRES_PASSWORD in .env (see .env.example)}
+      POSTGRES_DB: mpm
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mpm -d mpm"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    <<: *backend
+    # Direct API access (CLI, API tokens). Localhost-only by default; the browser goes through web.
+    ports:
+      - "${MPM_API_BIND:-127.0.0.1}:${MPM_API_PORT:-8000}:8000"
+
+  worker:
+    <<: *backend
+    command: ["arq", "app.worker.WorkerSettings"]
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+      args:
+        BACKEND_INTERNAL_URL: http://api:8000
+    image: mpm-web:local
+    restart: unless-stopped
+    ports:
+      - "${MPM_WEB_BIND:-127.0.0.1}:${MPM_WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # Docker API for creating sandbox containers, limited to containers/exec/images.
+  # Only api and worker can reach it (docker-control network); never the web container.
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      EXEC: 1
+      IMAGES: 1
+      POST: 1
+      INFO: 0
+      NETWORKS: 0
+      VOLUMES: 0
+      BUILD: 0
+      SWARM: 0
+      SECRETS: 0
+      SYSTEM: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker-control
+
+  # Not a service: `make sandbox-image` builds the image sandboxes run from.
+  sandbox-image:
+    profiles: ["build"]
+    build:
+      context: .
+      dockerfile: docker/sandbox.Dockerfile
+    image: mpm-sandbox:latest
+
+  ollama:
+    profiles: ["ollama"]
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    environment:
+      # Ollama's default context is small; coding agents need long prompts.
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-32768}
+    volumes:
+      - ollama:/root/.ollama
+    ports:
+      - "127.0.0.1:11434:11434"
+    # For NVIDIA GPUs, uncomment:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+
+  caddy:
+    profiles: ["caddy"]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      # Set MPM_DOMAIN in .env for a real certificate. (A ":?" required check would also
+      # fire when this profile is off, so it defaults to localhost with Caddy's local CA.)
+      MPM_DOMAIN: ${MPM_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - web
+
+networks:
+  default:
+  docker-control:
+    internal: true
+
+volumes:
+  pgdata:
+  mpm-data:
+  # Fixed name: sandbox containers mount it by name through the Docker API.
+  workspaces:
+    name: mpm_workspaces
+  ollama:
+  caddy-data:
+  caddy-config:

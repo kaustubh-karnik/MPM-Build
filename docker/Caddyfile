@@ -1,0 +1,10 @@
+# HTTPS front door for cloud installs (compose profile "caddy").
+# Caddy obtains and renews a Let's Encrypt certificate for MPM_DOMAIN automatically;
+# the domain's DNS must point at this machine and ports 80/443 must be open.
+{$MPM_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:3000 {
+		# Agent output is streamed; don't buffer it.
+		flush_interval -1
+	}
+}

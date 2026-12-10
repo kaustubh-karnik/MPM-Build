@@ -4,10 +4,20 @@ from pathlib import Path
 from typing import Any
 
 CACHE_DIR_NAME = ".pipeline_cache"
+# Never walked when fingerprinting a dirty checkout: huge and irrelevant to the code.
+_TOKEN_SKIP_DIRS = {".git", CACHE_DIR_NAME, "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next", ".mpm"}
 
 
 def cache_root(repo_root: Path) -> Path:
-    return repo_root / CACHE_DIR_NAME
+    """Caches live in MPM's data dir, keyed by repo path, never inside the user's repo.
+
+    (v0.1 wrote `.pipeline_cache/` into the repo, which showed up as an uncommitted change
+    in every checkout and agent worktree.)
+    """
+    from app.core.settings import get_mpm_settings
+
+    key = hashlib.sha1(str(Path(repo_root).resolve()).encode("utf-8")).hexdigest()[:16]
+    return get_mpm_settings().data_dir / "retrieval-cache" / key
 
 
 def _cache_file(repo_root: Path, namespace: str, key_parts: list[str]) -> Path:
@@ -27,7 +37,7 @@ def repo_cache_token(repo_root: Path, repo_state: dict | None) -> str:
     for path in repo_root.rglob("*"):
         if not path.is_file():
             continue
-        if ".git" in path.parts or CACHE_DIR_NAME in path.parts:
+        if _TOKEN_SKIP_DIRS.intersection(path.parts):
             continue
         try:
             stat = path.stat()

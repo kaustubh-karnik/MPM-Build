@@ -20,9 +20,9 @@ const monoFont = JetBrains_Mono({
   weight: ["400", "500", "600"],
 });
 
-const APP_TITLE = (process.env.NEXT_PUBLIC_APP_TITLE ?? "MPM Build Mission Control").trim();
+const APP_TITLE = (process.env.NEXT_PUBLIC_APP_TITLE ?? "MPM Build").trim();
 const APP_DESCRIPTION =
-  (process.env.NEXT_PUBLIC_APP_DESCRIPTION ?? "Autonomous engineering operations console").trim();
+  (process.env.NEXT_PUBLIC_APP_DESCRIPTION ?? "Self-hosted coding agent").trim();
 
 export const metadata: Metadata = {
   title: APP_TITLE,

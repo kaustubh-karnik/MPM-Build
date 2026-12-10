@@ -1,0 +1,72 @@
+{
+  "long_session": {
+    "cacheReadTokens": 0,
+    "compactions": 3,
+    "costUsd": 0.0,
+    "inputTokens": 120,
+    "maxContextTokens": 6434,
+    "modelCalls": 12,
+    "outputTokens": 48,
+    "promptTokensEst": 64750,
+    "runs": 1,
+    "seconds": 9.3,
+    "successRate": 1.0,
+    "toolCalls": 11
+  },
+  "monorepo_tax": {
+    "cacheReadTokens": 0,
+    "compactions": 0,
+    "costUsd": 0.0,
+    "inputTokens": 62,
+    "maxContextTokens": 3388,
+    "modelCalls": 5,
+    "outputTokens": 23,
+    "promptTokensEst": 16170,
+    "runs": 1,
+    "seconds": 3.1,
+    "successRate": 1.0,
+    "toolCalls": 4
+  },
+  "no_tests_tempconv": {
+    "cacheReadTokens": 0,
+    "compactions": 0,
+    "costUsd": 0.0,
+    "inputTokens": 50,
+    "maxContextTokens": 3210,
+    "modelCalls": 5,
+    "outputTokens": 20,
+    "promptTokensEst": 15354,
+    "runs": 1,
+    "seconds": 3.8,
+    "successRate": 1.0,
+    "toolCalls": 4
+  },
+  "node_cart": {
+    "cacheReadTokens": 0,
+    "compactions": 0,
+    "costUsd": 0.0,
+    "inputTokens": 40,
+    "maxContextTokens": 3376,
+    "modelCalls": 4,
+    "outputTokens": 16,
+    "promptTokensEst": 12663,
+    "runs": 1,
+    "seconds": 1.7,
+    "successRate": 1.0,
+    "toolCalls": 3
+  },
+  "py_coupon": {
+    "cacheReadTokens": 0,
+    "compactions": 0,
+    "costUsd": 0.0,
+    "inputTokens": 50,
+    "maxContextTokens": 3580,
+    "modelCalls": 5,
+    "outputTokens": 20,
+    "promptTokensEst": 16878,
+    "runs": 1,
+    "seconds": 4.2,
+    "successRate": 1.0,
+    "toolCalls": 4
+  }
+}

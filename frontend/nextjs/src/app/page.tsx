@@ -12,10 +12,16 @@ export default function LandingPage() {
             <span className="landing-brand-text">MPM Build</span>
           </div>
           <div className="landing-nav-links">
-            <a href="#features" className="landing-nav-link">Features</a>
-            <a href="#how-it-works" className="landing-nav-link">How It Works</a>
-            <a href="#technical" className="landing-nav-link">Technical</a>
-            <Link href="/dashboard" className="landing-nav-cta">
+            <a href="#features" className="landing-nav-link">
+              Features
+            </a>
+            <a href="#how-it-works" className="landing-nav-link">
+              How It Works
+            </a>
+            <a href="#technical" className="landing-nav-link">
+              Technical
+            </a>
+            <Link href="/projects" className="landing-nav-cta">
               Launch App
             </Link>
           </div>
@@ -25,21 +31,28 @@ export default function LandingPage() {
       <section className="landing-hero">
         <div className="landing-hero-content">
           <div className="landing-hero-left">
-            <p className="landing-hero-label">Autonomous Incident-to-Fix Engineering</p>
+            <p className="landing-hero-label">Self-hosted coding agent</p>
             <h1 className="landing-hero-title">
-              <span>Analyze</span>
+              <span>Read</span>
               <span>Fix</span>
-              <span>Deploy</span>
+              <span>Verify</span>
             </h1>
             <p className="landing-hero-subtitle">
-              Autonomous incident-to-fix engineering agent powered by multi-agent AI orchestration
+              Bring any LLM. MPM works in its own branch and sandbox, runs your
+              tests, and opens a pull request when you say so.
             </p>
             <div className="landing-hero-actions">
-              <Link href="/dashboard" className="landing-btn landing-btn-primary">
-                Launch Dashboard
+              <Link
+                href="/projects"
+                className="landing-btn landing-btn-primary"
+              >
+                Open projects
               </Link>
-              <a href="#technical" className="landing-btn landing-btn-secondary">
-                View Technical Docs
+              <a
+                href="#how-it-works"
+                className="landing-btn landing-btn-secondary"
+              >
+                How it works
               </a>
             </div>
           </div>
@@ -50,26 +63,30 @@ export default function LandingPage() {
                 <span className="landing-terminal-dot red"></span>
                 <span className="landing-terminal-dot yellow"></span>
                 <span className="landing-terminal-dot green"></span>
-                <span className="landing-terminal-title">incident → fix</span>
+                <span className="landing-terminal-title">
+                  task → pull request
+                </span>
               </div>
               <div className="landing-terminal-body">
                 <div className="landing-terminal-line">
-                  <span className="landing-terminal-prompt">$</span> mpm-build analyze INC-5001
+                  <span className="landing-terminal-tag">[TASK]</span> #42
+                  Coupon totals are too low
                 </div>
                 <div className="landing-terminal-line">
-                  <span className="landing-terminal-timestamp">[13:45:22]</span> <span className="landing-terminal-tag">[PARSE]</span> Analyzing NullPointerException in payment service
+                  <span className="landing-terminal-tag">[BASELINE]</span> 5
+                  passed, 1 failed
                 </div>
                 <div className="landing-terminal-line">
-                  <span className="landing-terminal-timestamp">[13:45:28]</span> <span className="landing-terminal-tag">[ANALYZE]</span> Root cause identified: missing null check in line 142
+                  <span className="landing-terminal-tag">[AGENT]</span> read
+                  shop/orders.py · edit: discount applied twice
                 </div>
                 <div className="landing-terminal-line">
-                  <span className="landing-terminal-timestamp">[13:45:35]</span> <span className="landing-terminal-tag">[PATCH]</span> Generated fix: added defensive null check
-                </div>
-                <div className="landing-terminal-line">
-                  <span className="landing-terminal-timestamp">[13:45:42]</span> <span className="landing-terminal-tag">[TEST]</span> Running 24 tests...
+                  <span className="landing-terminal-tag">[VERIFY]</span> 6
+                  passed, 0 failed · nothing new broke
                 </div>
                 <div className="landing-terminal-line landing-terminal-success">
-                  <span className="landing-terminal-timestamp">[13:45:51]</span> <span className="landing-terminal-tag">[REPORT]</span> ✓ Fix validated. PR ready for review.
+                  <span className="landing-terminal-tag">[READY]</span> ✓
+                  Verified. Review the diff, then Create PR.
                 </div>
               </div>
             </div>
@@ -80,23 +97,23 @@ export default function LandingPage() {
       <section className="landing-stats-bar">
         <div className="landing-stats-container">
           <div className="landing-stat">
-            <div className="landing-stat-value">6</div>
-            <div className="landing-stat-label">AI Agents</div>
+            <div className="landing-stat-value">Any</div>
+            <div className="landing-stat-label">LLM, cloud or local</div>
           </div>
           <div className="landing-stat-divider"></div>
           <div className="landing-stat">
-            <div className="landing-stat-value">&lt;3 min</div>
-            <div className="landing-stat-label">MTTR</div>
+            <div className="landing-stat-value">1</div>
+            <div className="landing-stat-label">Sandbox per session</div>
           </div>
           <div className="landing-stat-divider"></div>
           <div className="landing-stat">
-            <div className="landing-stat-value">100%</div>
-            <div className="landing-stat-label">Autonomous</div>
+            <div className="landing-stat-value">2×</div>
+            <div className="landing-stat-label">Tests: before and after</div>
           </div>
           <div className="landing-stat-divider"></div>
           <div className="landing-stat">
-            <div className="landing-stat-value">Zero</div>
-            <div className="landing-stat-label">Human Needed</div>
+            <div className="landing-stat-value">You</div>
+            <div className="landing-stat-label">Click every push</div>
           </div>
         </div>
       </section>
@@ -104,114 +121,119 @@ export default function LandingPage() {
       <section id="features" className="landing-features">
         <div className="landing-section-header">
           <h2>Capabilities</h2>
-          <p>Everything a production incident needs</p>
+          <p>A coding agent you run on your own machine or server</p>
         </div>
         <div className="landing-features-grid">
           <FeatureCard
-            title="Incident Parsing"
-            description="Understands tickets from Jira or Slack; extracts error type, affected component, environment, and relevant commits"
+            title="Chat sessions"
+            description="Ask, plan or fix. The agent reads code, edits files, runs commands and tests, and shows every diff, with checkpoints to rewind."
+            icon="💬"
+          />
+          <FeatureCard
+            title="Tasks"
+            description="Start work from a description, GitHub issues or Jira tickets, one or many at a time. Each runs on a fresh branch from the latest base."
             icon="📋"
           />
           <FeatureCard
-            title="Codebase Analysis"
-            description="Detects logical errors, dependency conflicts, config issues, and maps stack traces to source"
-            icon="🔍"
-          />
-          <FeatureCard
-            title="Autonomous Fix"
-            description="Applies targeted, explainable code or config changes without human guidance"
-            icon="🔧"
-          />
-          <FeatureCard
-            title="Knowledge Retrieval"
-            description="Pulls relevant docs or known error references when root cause is unclear"
-            icon="📚"
-          />
-          <FeatureCard
-            title="Validation & Sandbox"
-            description="Generates test cases, runs existing test suites, executes fix in isolated environment"
+            title="Verification gate"
+            description="Tests run before and after the change. If something that passed now fails, the evidence goes back to the agent."
             icon="✓"
           />
           <FeatureCard
-            title="Resolution Report"
-            description="Produces root cause summary, files changed, confidence score, and risk assessment"
-            icon="📊"
+            title="Pull requests"
+            description="One click pushes the branch and opens a PR with the summary and test evidence. Review comments go back to the agent."
+            icon="🔀"
+          />
+          <FeatureCard
+            title="Isolation"
+            description="Every session gets its own git worktree and container. Your checkout is never touched; tokens never reach the sandbox."
+            icon="🛡"
+          />
+          <FeatureCard
+            title="Project memory"
+            description="Lessons worth keeping are suggested, approved by you, and saved in the repo, so the team reviews them like code."
+            icon="📚"
           />
         </div>
       </section>
 
       <section id="how-it-works" className="landing-steps">
         <div className="landing-section-header">
-          <h2>How It Works</h2>
-          <p>From incident to fix in three stages</p>
+          <h2>How it works</h2>
+          <p>From a problem to a reviewed pull request</p>
         </div>
         <div className="landing-steps-container">
           <StepCard
             number="1"
-            title="Load Incident"
-            description="Submit an incident ticket from Jira, Slack, or manual entry. The agent extracts context, error signals, and affected services."
+            title="Connect"
+            description="Add your LLM providers, point MPM at your repositories, and optionally connect GitHub and Jira."
           />
           <StepCard
             number="2"
-            title="Execute Pipeline"
-            description="6-step autonomous pipeline: parse ticket, search codebase, identify root cause, generate fix, validate in sandbox, compile report."
+            title="Work"
+            description="Chat with the agent or hand it tasks. It works in a sandbox on its own branch and runs your tests."
           />
           <StepCard
             number="3"
-            title="Review & Merge"
-            description="Reviewed fix with full traceability. Root cause, changes, tests—all documented. Auto-open PR or alert on Slack."
+            title="Review & publish"
+            description="Check the diff and the verification result, then click Create PR. Follow up on review comments the same way."
           />
         </div>
       </section>
 
       <section id="technical" className="landing-specs">
         <div className="landing-section-header">
-          <h2>Technical Specifications</h2>
-          <p>Built on proven enterprise tools</p>
+          <h2>Under the hood</h2>
+          <p>Self-hosted with Docker Compose</p>
         </div>
         <div className="landing-specs-grid">
           <div className="landing-specs-column">
             <div className="landing-specs-table">
               <div className="landing-specs-row">
-                <span className="landing-specs-key">Pipeline Stages</span>
-                <span className="landing-specs-value">6</span>
+                <span className="landing-specs-key">Models</span>
+                <span className="landing-specs-value">
+                  OpenAI, Anthropic, Gemini, Ollama, any OpenAI-compatible
+                </span>
               </div>
               <div className="landing-specs-row">
-                <span className="landing-specs-key">Sandbox Timeout</span>
-                <span className="landing-specs-value">30 seconds</span>
+                <span className="landing-specs-key">Sandbox</span>
+                <span className="landing-specs-value">
+                  Docker, no capabilities, own worktree only
+                </span>
               </div>
               <div className="landing-specs-row">
-                <span className="landing-specs-key">Max Retries</span>
-                <span className="landing-specs-value">3</span>
+                <span className="landing-specs-key">Modes</span>
+                <span className="landing-specs-value">
+                  Plan / Review / Auto / Full auto
+                </span>
               </div>
               <div className="landing-specs-row">
-                <span className="landing-specs-key">Supported Sources</span>
-                <span className="landing-specs-value">Jira / Slack / Manual</span>
+                <span className="landing-specs-key">Task sources</span>
+                <span className="landing-specs-value">
+                  Text / GitHub issues / Jira
+                </span>
               </div>
               <div className="landing-specs-row">
-                <span className="landing-specs-key">Concurrent Incidents</span>
-                <span className="landing-specs-value">Unlimited</span>
+                <span className="landing-specs-key">Recovery rounds</span>
+                <span className="landing-specs-value">Up to 2 per task</span>
               </div>
               <div className="landing-specs-row">
-                <span className="landing-specs-key">Architecture</span>
-                <span className="landing-specs-value">Stateless Agents</span>
+                <span className="landing-specs-key">Stack</span>
+                <span className="landing-specs-value">
+                  FastAPI, PostgreSQL, Redis, Next.js
+                </span>
               </div>
             </div>
           </div>
           <div className="landing-specs-column">
             <div className="landing-specs-code">
-              <div className="landing-specs-code-header">
-                Sample incident payload
-              </div>
-              <pre className="landing-specs-code-block">{`{
-  "ticket": "INC-5001",
-  "title": "Payment API 500 errors",
-  "description": "Users unable to checkout...",
-  "severity": "P0",
-  "signals": ["500", "NullPointerException"],
-  "service": "payment-service",
-  "environment": "production"
-}`}</pre>
+              <div className="landing-specs-code-header">Start it</div>
+              <pre className="landing-specs-code-block">{`make env
+make up
+# open http://localhost:3000
+# create the admin account
+# Settings → Models: connect an LLM
+# Projects: add a repository`}</pre>
             </div>
           </div>
         </div>
@@ -225,7 +247,10 @@ export default function LandingPage() {
           </div>
           <div className="landing-footer-col">
             <h4>Institution</h4>
-            <p>Vivekanand Education Society&apos;s Institute of Technology (VESIT)</p>
+            <p>
+              Vivekanand Education Society&apos;s Institute of Technology
+              (VESIT)
+            </p>
           </div>
           <div className="landing-footer-col">
             <h4>Event</h4>
@@ -233,11 +258,11 @@ export default function LandingPage() {
           </div>
           <div className="landing-footer-col">
             <h4>Links</h4>
-            <Link href="/dashboard">Dashboard</Link>
+            <Link href="/projects">Projects</Link>
           </div>
         </div>
         <div className="landing-footer-bottom">
-          <p>&copy; 2025 MPM Build. Autonomous incident resolution.</p>
+          <p>&copy; 2025 MPM Build. Self-hosted coding agent.</p>
         </div>
       </footer>
     </div>

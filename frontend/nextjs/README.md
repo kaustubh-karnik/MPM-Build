@@ -1,29 +1,31 @@
-# Next.js Ticket-to-Fix Frontend
+# MPM web
 
-This frontend provides a production-style web control center for autonomous ticket remediation workflows.
+The Next.js 14 UI for MPM: login and first-run setup, projects, the agent workspace (chat, changes, files, terminal, tests), tasks, pull requests, and settings for models and integrations.
 
-## Features
-
-- Mission-control style onboarding with repository preview and staged clone progress
-- Jira ticket queue panel with ticket drafting (severity, assignee, keyword detection)
-- Pipeline stepper with live terminal log stream (`POST /pipeline/solve-all-bugs`)
-- Patch perspective "Code Diff Viewer" built from run artifacts
-- Structured resolution report with copy/export actions (`GET /pipeline/last-run`)
-- Backend URL sourced from shared environment (`NEXT_PUBLIC_BACKEND_BASE_URL`)
-
-## Environment setup
-
-Use the shared repository `.env` file at the project root:
-
-```env
-NEXT_PUBLIC_BACKEND_BASE_URL=http://127.0.0.1:8000
-```
+The browser only talks to this server. It proxies `/api/*`, `/healthz` and `/readyz` to the backend (see `next.config.mjs`), which keeps the login cookie first-party.
 
 ## Run
 
-1. Start backend FastAPI server.
-2. Ensure `NEXT_PUBLIC_BACKEND_BASE_URL` is present in the shared root `.env`.
-3. Install dependencies in this folder.
-4. Start Next.js dev server.
+From the repository root, `make up` starts everything in Docker. For local development:
 
-The app opens at `http://localhost:3000`.
+```bash
+make run-backend      # FastAPI on :8000 (SQLite, no Redis needed)
+make run-frontend     # this app on :3000
+```
+
+`BACKEND_INTERNAL_URL` (or `NEXT_PUBLIC_BACKEND_BASE_URL`, as in `.env.local`) sets where the backend is. The default is `http://127.0.0.1:8000`.
+
+## Layout
+
+- `src/app/`: pages: landing, `login`, `setup`, `projects`, `projects/[id]` (the workspace), `settings/{models,integrations,system}`.
+- `src/components/agent/`: workspace panels (chat, code, diff, tasks, delivery, project settings).
+- `src/components/llm/`: provider wizard and cards, roles editor, playground.
+- `src/lib/`: API clients and types (`agent.ts`, `llm.ts`, `auth.ts`), plus the event reducer that turns the session's SSE stream into the timeline.
+
+## Checks
+
+```bash
+npx tsc --noEmit && npm run lint && npm run build
+```
+
+See the repository [README](../../README.md) and [ARCHITECTURE.md](../../ARCHITECTURE.md) for the whole system.

@@ -1,0 +1,533 @@
+"""Where agent commands run.
+
+- DockerSandbox: one container per session (MPM's sandbox image or the project's own),
+  non-root, CPU/memory/pid limits, optional no-network, talking to Docker through the
+  Engine API (normally a restricted socket proxy). The container mounts the workspaces
+  folder and the projects folder at the same paths the worker sees, so file tools
+  (which run in the worker) and commands (which run in the container) see the same files.
+- LocalSandbox: a subprocess on this machine. No isolation; used for local development
+  or when Docker isn't available, and labelled as such in the UI.
+
+Neither ever receives MPM's secrets: the environment is built from an allowlist.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import shlex
+import signal
+import subprocess
+import sys
+import time
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+import httpx
+
+from app.core.settings import get_mpm_settings
+
+OutputHandler = Callable[[str], "Awaitable[None] | None"]
+CancelCheck = Callable[[], "Awaitable[bool]"]
+
+DEFAULT_TIMEOUT_SECONDS = 600
+MAX_OUTPUT_CHARS = 200_000
+CANCEL_POLL_SECONDS = 1.0
+KILL_GRACE_SECONDS = 3.0
+
+# Variables a build or test may legitimately need. Everything else (API keys, tokens,
+# MPM_*, database URLs) stays out of the sandbox.
+_ENV_ALLOWLIST = {
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TERM", "TZ",
+    "TMP", "TEMP", "TMPDIR", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "WINDIR",
+    "APPDATA", "LOCALAPPDATA", "USERPROFILE", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
+    "COMMONPROGRAMFILES", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS",
+    "JAVA_HOME", "GOPATH", "GOROOT", "CARGO_HOME", "RUSTUP_HOME", "NVM_DIR", "PYENV_ROOT",
+}  # fmt: skip
+_ENV_PREFIX_ALLOWLIST = ("LC_",)
+_FORCED_ENV = {
+    "CI": "1",  # test runners stop prompting and stop watching for changes
+    "FORCE_COLOR": "0",
+    "NO_COLOR": "1",
+    "PYTHONUNBUFFERED": "1",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "GIT_TERMINAL_PROMPT": "0",
+    # Docker execs run with a TTY: without these, git/man/psql open a pager and git colours output.
+    "GIT_PAGER": "cat",
+    "PAGER": "cat",
+    "TERM": "dumb",
+    "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+    "NPM_CONFIG_UPDATE_NOTIFIER": "false",
+}
+
+
+def safe_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k.upper() in _ENV_ALLOWLIST or k.upper().startswith(_ENV_PREFIX_ALLOWLIST)}
+    env.update(_FORCED_ENV)
+    for key, value in (extra or {}).items():
+        if _looks_secret(key):
+            continue
+        env[key] = str(value)
+    return env
+
+
+def _looks_secret(name: str) -> bool:
+    upper = name.upper()
+    return upper.startswith("MPM_") or any(m in upper for m in ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL"))
+
+
+@dataclass
+class ExecResult:
+    exit_code: int | None  # None: killed (timeout or cancel)
+    output: str
+    duration_ms: int
+    timed_out: bool = False
+    cancelled: bool = False
+    truncated: bool = False
+
+
+class Sandbox(Protocol):
+    kind: str
+    isolated: bool
+
+    async def exec(
+        self,
+        command: str,
+        *,
+        cwd: Path,
+        timeout: int = DEFAULT_TIMEOUT_SECONDS,
+        env: dict[str, str] | None = None,
+        on_output: OutputHandler | None = None,
+        cancelled: CancelCheck | None = None,
+    ) -> ExecResult: ...
+
+    async def stop(self) -> None: ...
+
+
+class _OutputBuffer:
+    """Keeps the head and tail of very long output."""
+
+    def __init__(self, limit: int = MAX_OUTPUT_CHARS):
+        self.limit = limit
+        self.head: list[str] = []
+        self.head_len = 0
+        self.tail = ""
+        self.truncated = False
+
+    def add(self, text: str) -> None:
+        if self.head_len < self.limit // 2:
+            room = self.limit // 2 - self.head_len
+            self.head.append(text[:room])
+            self.head_len += len(text[:room])
+            text = text[room:]
+        if text:
+            self.tail = (self.tail + text)[-(self.limit // 2) :]
+            if len(self.tail) >= self.limit // 2:
+                self.truncated = True
+
+    def value(self) -> str:
+        head = "".join(self.head)
+        if self.truncated:
+            return f"{head}\n\n… [output truncated] …\n\n{self.tail}"
+        return head + self.tail
+
+
+async def _maybe_await(value) -> None:
+    if asyncio.iscoroutine(value) or isinstance(value, asyncio.Future):
+        await value
+
+
+# ---------------------------------------------------------------- local
+
+
+class LocalSandbox:
+    kind = "local"
+    isolated = False
+
+    def _argv(self, command: str) -> list[str] | str:
+        if sys.platform == "win32":
+            bash = _find_bash()
+            return [bash, "-lc", command] if bash else command
+        return ["/bin/bash", "-lc", command] if Path("/bin/bash").exists() else ["/bin/sh", "-c", command]
+
+    async def exec(self, command, *, cwd, timeout=DEFAULT_TIMEOUT_SECONDS, env=None, on_output=None, cancelled=None):
+        started = time.monotonic()
+        argv = self._argv(command)
+        kwargs: dict = {
+            "cwd": str(cwd),
+            "env": safe_env(env),
+            "stdin": asyncio.subprocess.DEVNULL,
+            "stdout": asyncio.subprocess.PIPE,
+            "stderr": asyncio.subprocess.STDOUT,
+        }
+        if sys.platform == "win32":
+            kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            kwargs["start_new_session"] = True
+        if isinstance(argv, str):
+            process = await asyncio.create_subprocess_shell(argv, **kwargs)
+        else:
+            process = await asyncio.create_subprocess_exec(*argv, **kwargs)
+
+        buffer = _OutputBuffer()
+        state = {"timed_out": False, "cancelled": False}
+
+        async def pump():
+            assert process.stdout is not None
+            while True:
+                chunk = await process.stdout.read(4096)
+                if not chunk:
+                    break
+                text = chunk.decode("utf-8", errors="replace")
+                buffer.add(text)
+                if on_output:
+                    await _maybe_await(on_output(text))
+
+        async def watchdog():
+            deadline = started + timeout
+            while process.returncode is None:
+                if time.monotonic() > deadline:
+                    state["timed_out"] = True
+                    break
+                if cancelled and await cancelled():
+                    state["cancelled"] = True
+                    break
+                await asyncio.sleep(CANCEL_POLL_SECONDS)
+            if process.returncode is None:
+                _kill_tree(process.pid)
+                # A grandchild that escaped the kill (it can happen on Windows while bash is
+                # still spawning it) would hold the output pipe open; don't wait for it.
+                await asyncio.sleep(KILL_GRACE_SECONDS)
+                if not pump_task.done():
+                    pump_task.cancel()
+
+        pump_task = asyncio.create_task(pump())
+        watcher = asyncio.create_task(watchdog())
+        try:
+            try:
+                await pump_task
+            except asyncio.CancelledError:
+                if not pump_task.cancelled():
+                    raise  # we were cancelled ourselves, not just the pump
+            try:
+                await asyncio.wait_for(process.wait(), timeout=KILL_GRACE_SECONDS)
+            except TimeoutError:
+                _kill_tree(process.pid)
+        finally:
+            watcher.cancel()
+        killed = state["timed_out"] or state["cancelled"]
+        return ExecResult(
+            exit_code=None if killed else process.returncode,
+            output=buffer.value(),
+            duration_ms=int((time.monotonic() - started) * 1000),
+            timed_out=state["timed_out"],
+            cancelled=state["cancelled"],
+            truncated=buffer.truncated,
+        )
+
+    async def stop(self) -> None:
+        return None
+
+
+def _find_bash() -> str | None:
+    for candidate in (
+        r"C:\Program Files\Git\bin\bash.exe",
+        r"C:\Program Files (x86)\Git\bin\bash.exe",
+    ):
+        if Path(candidate).exists():
+            return candidate
+    return None
+
+
+def _kill_tree(pid: int) -> None:
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, timeout=15)
+        else:
+            os.killpg(os.getpgid(pid), signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+# ---------------------------------------------------------------- docker
+
+
+class DockerError(RuntimeError):
+    pass
+
+
+_transport_override: httpx.AsyncBaseTransport | None = None
+
+
+def set_docker_transport_override(transport: httpx.AsyncBaseTransport | None) -> None:
+    """Tests inject an httpx.MockTransport here."""
+    global _transport_override
+    _transport_override = transport
+
+
+def _docker_client(timeout: float | None = 30.0) -> httpx.AsyncClient:
+    host = get_mpm_settings().docker_host or os.environ.get("DOCKER_HOST") or "unix:///var/run/docker.sock"
+    if _transport_override is not None:
+        return httpx.AsyncClient(transport=_transport_override, base_url="http://docker", timeout=timeout)
+    if host.startswith("unix://"):
+        transport = httpx.AsyncHTTPTransport(uds=host[len("unix://") :])
+        return httpx.AsyncClient(transport=transport, base_url="http://docker", timeout=timeout)
+    if host.startswith("tcp://"):
+        return httpx.AsyncClient(base_url="http://" + host[len("tcp://") :], timeout=timeout)
+    if host.startswith(("http://", "https://")):
+        return httpx.AsyncClient(base_url=host, timeout=timeout)
+    raise DockerError(f"Unsupported DOCKER_HOST: {host}")
+
+
+async def docker_available() -> bool:
+    try:
+        async with _docker_client(timeout=3) as client:
+            response = await client.get("/_ping")
+        return response.status_code == 200
+    except (httpx.HTTPError, DockerError, OSError):
+        return False
+
+
+async def _check(response: httpx.Response, what: str) -> httpx.Response:
+    if response.status_code >= 400:
+        try:
+            message = response.json().get("message")
+        except ValueError:
+            message = response.text
+        raise DockerError(f"{what} failed (HTTP {response.status_code}): {message}")
+    return response
+
+
+@dataclass
+class SandboxSpec:
+    session_id: str
+    image: str
+    network: bool = True
+    cpus: float = 2.0
+    memory_mb: int = 4096
+    # What the container may see: the session's worktree (read-write) and the repository's
+    # git directory (read-only). Nothing else from the workspaces volume or projects folder.
+    worktree: str | None = None
+    git_common_dir: str | None = None
+
+
+# Bump when the mount layout changes: containers made with an older layout are recreated.
+SANDBOX_LAYOUT = "2"
+
+
+def _host_source(path: Path) -> tuple[str, str | None]:
+    """('volume', subpath) or ('bind', host path) for a path the worker sees."""
+    settings = get_mpm_settings()
+    workspaces = settings.resolved_workspaces_dir.resolve()
+    resolved = path.resolve()
+    if settings.sandbox_workspaces_volume and resolved.is_relative_to(workspaces):
+        return "volume", resolved.relative_to(workspaces).as_posix()
+    if settings.projects_dir and settings.host_projects_dir and resolved.is_relative_to(Path(settings.projects_dir).resolve()):
+        source = settings.host_projects_dir
+        if not (source.startswith("/") or (len(source) > 2 and source[1] == ":")):
+            raise DockerError(
+                f"MPM_HOST_PROJECTS_DIR must be an absolute host path for sandboxes to mount it (got {source!r})."
+            )
+        relative = resolved.relative_to(Path(settings.projects_dir).resolve()).as_posix()
+        return "bind", source.rstrip("/\\") + "/" + relative
+    return "bind", str(resolved)
+
+
+def _mount(path: Path, *, read_only: bool) -> dict:
+    kind, source = _host_source(path)
+    target = str(path.resolve()) if os.name != "nt" else path.as_posix()
+    if kind == "volume":
+        mount = {"Type": "volume", "Source": get_mpm_settings().sandbox_workspaces_volume, "Target": target}
+        if source and source != ".":
+            mount["VolumeOptions"] = {"Subpath": source}
+    else:
+        mount = {"Type": "bind", "Source": source, "Target": target}
+    if read_only:
+        mount["ReadOnly"] = True
+    return mount
+
+
+class DockerSandbox:
+    kind = "docker"
+    isolated = True
+
+    def __init__(self, spec: SandboxSpec, container_id: str | None = None):
+        self.spec = spec
+        self.container_id = container_id
+
+    def _mounts(self) -> list[dict]:
+        mounts = []
+        if self.spec.worktree:
+            mounts.append(_mount(Path(self.spec.worktree), read_only=False))
+        if self.spec.git_common_dir:
+            # Read-only: hooks, config and the worktree's admin files can't be changed from inside,
+            # so nothing the agent runs can plant code that the worker's git would execute.
+            mounts.append(_mount(Path(self.spec.git_common_dir), read_only=True))
+        return mounts
+
+    async def ensure_started(self) -> str:
+        async with _docker_client() as client:
+            name = f"mpm-sandbox-{self.spec.session_id[:12]}"
+            for ref in filter(None, (self.container_id, name)):
+                response = await client.get(f"/containers/{ref}/json")
+                if response.status_code != 200:
+                    continue
+                info = response.json()
+                if (info.get("Config", {}).get("Labels") or {}).get("mpm.layout") != SANDBOX_LAYOUT:
+                    # Made before the current mount layout (e.g. with the whole volume mounted): replace it.
+                    await client.delete(f"/containers/{info['Id']}", params={"force": "true"})
+                    continue
+                self.container_id = info["Id"]
+                if not info.get("State", {}).get("Running"):
+                    await _check(await client.post(f"/containers/{self.container_id}/start"), "start sandbox")
+                return self.container_id
+            body = {
+                "Image": self.spec.image,
+                "Cmd": ["sleep", "infinity"],
+                "User": "1000:1000",
+                # Only the CI switches: nothing from the worker's own environment.
+                "Env": [f"{k}={v}" for k, v in {**_FORCED_ENV, "HOME": "/home/mpm"}.items()],
+                "Labels": {"mpm.session": self.spec.session_id, "mpm.role": "sandbox", "mpm.layout": SANDBOX_LAYOUT},
+                "HostConfig": {
+                    "Mounts": self._mounts(),
+                    "NanoCpus": int(self.spec.cpus * 1e9),
+                    "Memory": self.spec.memory_mb * 1024 * 1024,
+                    "PidsLimit": 1024,
+                    "NetworkMode": "bridge" if self.spec.network else "none",
+                    "SecurityOpt": ["no-new-privileges"],
+                    "CapDrop": ["ALL"],
+                    "Init": True,
+                },
+            }
+            response = await client.post("/containers/create", params={"name": name}, json=body)
+            if response.status_code == 404:
+                raise DockerError(
+                    f"Sandbox image {self.spec.image} not found. Build it with `make sandbox-image` "
+                    "or set a different image in the project settings."
+                )
+            await _check(response, "create sandbox")
+            self.container_id = response.json()["Id"]
+            await _check(await client.post(f"/containers/{self.container_id}/start"), "start sandbox")
+            return self.container_id
+
+    async def _exec_once(self, client: httpx.AsyncClient, argv: list[str], cwd: str | None, env: dict[str, str]) -> str:
+        body = {"Cmd": argv, "AttachStdout": True, "AttachStderr": True, "Tty": True, "Env": [f"{k}={v}" for k, v in env.items()]}
+        if cwd:
+            body["WorkingDir"] = cwd
+        response = await _check(await client.post(f"/containers/{self.container_id}/exec", json=body), "exec")
+        return response.json()["Id"]
+
+    async def exec(self, command, *, cwd, timeout=DEFAULT_TIMEOUT_SECONDS, env=None, on_output=None, cancelled=None):
+        started = time.monotonic()
+        await self.ensure_started()
+        marker = uuid.uuid4().hex[:12]
+        pidfile = f"/tmp/mpm-exec-{marker}.pid"
+        # setsid gives the command its own process group so a cancel/timeout kills all of it.
+        # --wait matters: an exec'd process is already a group leader, so setsid forks, and
+        # without --wait the exec would end at once with exit code 0 and no output.
+        wrapped = f"echo $$ > {pidfile}; exec bash -lc {shlex.quote(command)}"
+        argv = ["setsid", "--wait", "bash", "-c", wrapped]
+        extra = {k: v for k, v in safe_env(env).items() if k in _FORCED_ENV or k in (env or {})}
+        buffer = _OutputBuffer()
+        state = {"timed_out": False, "cancelled": False}
+
+        async with _docker_client(timeout=None) as client:
+            exec_id = await self._exec_once(client, argv, str(cwd), extra)
+
+            async def kill():
+                try:
+                    kill_id = await self._exec_once(
+                        client, ["bash", "-c", f"kill -KILL -- -$(cat {pidfile}) 2>/dev/null; rm -f {pidfile}"], None, {}
+                    )
+                    await client.post(f"/exec/{kill_id}/start", json={"Detach": True, "Tty": True})
+                except (httpx.HTTPError, DockerError):
+                    pass
+
+            async def stream():
+                async with client.stream("POST", f"/exec/{exec_id}/start", json={"Detach": False, "Tty": True}) as response:
+                    await _check(response, "exec start")
+                    async for chunk in response.aiter_bytes():
+                        text = chunk.decode("utf-8", errors="replace")
+                        buffer.add(text)
+                        if on_output:
+                            await _maybe_await(on_output(text))
+
+            async def watchdog(task: asyncio.Task):
+                deadline = started + timeout
+                while not task.done():
+                    if time.monotonic() > deadline:
+                        state["timed_out"] = True
+                        break
+                    if cancelled and await cancelled():
+                        state["cancelled"] = True
+                        break
+                    await asyncio.sleep(CANCEL_POLL_SECONDS)
+                if not task.done():
+                    await kill()
+
+            stream_task = asyncio.create_task(stream())
+            watcher = asyncio.create_task(watchdog(stream_task))
+            try:
+                await stream_task
+            finally:
+                watcher.cancel()
+            info = (await client.get(f"/exec/{exec_id}/json")).json()
+
+        killed = state["timed_out"] or state["cancelled"]
+        return ExecResult(
+            exit_code=None if killed else info.get("ExitCode"),
+            output=buffer.value(),
+            duration_ms=int((time.monotonic() - started) * 1000),
+            timed_out=state["timed_out"],
+            cancelled=state["cancelled"],
+            truncated=buffer.truncated,
+        )
+
+    async def stop(self) -> None:
+        if not self.container_id:
+            return
+        async with _docker_client() as client:
+            await client.delete(f"/containers/{self.container_id}", params={"force": "true"})
+        self.container_id = None
+
+
+# ---------------------------------------------------------------- selection
+
+
+async def resolve_driver() -> str:
+    """'docker' or 'local' for the configured MPM_SANDBOX_DRIVER (auto: docker if reachable)."""
+    configured = get_mpm_settings().sandbox_driver.lower()
+    if configured in ("docker", "local"):
+        return configured
+    return "docker" if await docker_available() else "local"
+
+
+async def sandbox_for(
+    session_id: str,
+    project_settings: dict,
+    container_id: str | None = None,
+    *,
+    worktree: Path | None = None,
+    repo_path: Path | None = None,
+) -> Sandbox:
+    settings = get_mpm_settings()
+    if await resolve_driver() == "docker":
+        common_dir = None
+        if repo_path is not None:
+            from app.agent import gitops
+
+            common_dir = await asyncio.to_thread(gitops.git_common_dir, repo_path)
+        spec = SandboxSpec(
+            session_id=session_id,
+            image=project_settings.get("sandbox_image") or settings.sandbox_image,
+            network=project_settings.get("network", "on") != "off",
+            cpus=settings.sandbox_cpus,
+            memory_mb=settings.sandbox_memory_mb,
+            worktree=str(worktree) if worktree else None,
+            git_common_dir=common_dir,
+        )
+        return DockerSandbox(spec, container_id)
+    return LocalSandbox()
