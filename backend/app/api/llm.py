@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
@@ -44,6 +44,8 @@ class ModelOut(BaseModel):
     maxOutputTokens: int | None
     supportsTools: bool | None
     supportsStreaming: bool | None
+    reasoningEffort: str | None
+    carryReasoning: bool | None
     inputPricePerMtok: float | None
     outputPricePerMtok: float | None
     lastProbeAt: datetime | None
@@ -62,6 +64,8 @@ class ModelOut(BaseModel):
             maxOutputTokens=m.max_output_tokens,
             supportsTools=m.supports_tools,
             supportsStreaming=m.supports_streaming,
+            reasoningEffort=m.reasoning_effort,
+            carryReasoning=m.carry_reasoning,
             inputPricePerMtok=m.input_price_per_mtok,
             outputPricePerMtok=m.output_price_per_mtok,
             lastProbeAt=m.last_probe_at,
@@ -139,6 +143,9 @@ class ModelUpdate(BaseModel):
     contextWindow: int | None = Field(default=None, ge=1)
     maxOutputTokens: int | None = Field(default=None, ge=1)
     supportsTools: bool | None = None
+    # "" clears it (provider default).
+    reasoningEffort: Literal["", "none", "minimal", "low", "medium", "high"] | None = None
+    carryReasoning: bool | None = None
     inputPricePerMtok: float | None = Field(default=None, ge=0)
     outputPricePerMtok: float | None = Field(default=None, ge=0)
 
@@ -354,11 +361,13 @@ def update_model(model_id: str, payload: ModelUpdate, _admin: User = Depends(req
         "contextWindow": "context_window",
         "maxOutputTokens": "max_output_tokens",
         "supportsTools": "supports_tools",
+        "reasoningEffort": "reasoning_effort",
+        "carryReasoning": "carry_reasoning",
         "inputPricePerMtok": "input_price_per_mtok",
         "outputPricePerMtok": "output_price_per_mtok",
     }
     for key, value in fields.items():
-        setattr(model, mapping[key], value)
+        setattr(model, mapping[key], value or None if key == "reasoningEffort" else value)
     db.commit()
     return ModelOut.of(model)
 

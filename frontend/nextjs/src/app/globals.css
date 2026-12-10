@@ -1338,6 +1338,17 @@ pre {
   border-radius: var(--radius-pill);
 }
 
+.llm-reasoning {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.llm-reasoning .llm-price {
+  width: 120px;
+  background: var(--surface);
+}
+
 /* Test steps & capability badges */
 .llm-steps {
   margin: 0;

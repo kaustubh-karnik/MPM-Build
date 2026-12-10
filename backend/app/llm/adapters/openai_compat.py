@@ -40,10 +40,24 @@ def _chat_url(endpoint: Endpoint, model: str) -> str:
     return f"{endpoint.base_url}/chat/completions"
 
 
-def _message_to_wire(message: Message) -> dict[str, Any]:
+# Reasoning sent back per assistant message is capped (keeping its end, where the conclusion is).
+# The cut is deterministic, so the prompt prefix stays byte-identical between calls.
+MAX_CARRIED_REASONING_CHARS = 16_000
+REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high")
+
+
+def carried_reasoning(text: str) -> str:
+    if len(text) <= MAX_CARRIED_REASONING_CHARS:
+        return text
+    return "…" + text[-MAX_CARRIED_REASONING_CHARS:]
+
+
+def _message_to_wire(message: Message, carry_reasoning: bool = False) -> dict[str, Any]:
     if message.role == "tool":
         return {"role": "tool", "tool_call_id": message.tool_call_id or "", "content": message.content or ""}
     wire: dict[str, Any] = {"role": message.role, "content": message.content}
+    if carry_reasoning and message.role == "assistant" and message.reasoning:
+        wire["reasoning_content"] = carried_reasoning(message.reasoning)
     if message.role == "assistant" and message.tool_calls:
         wire["tool_calls"] = [
             {
@@ -59,13 +73,15 @@ def _message_to_wire(message: Message) -> dict[str, Any]:
 
 
 def build_payload(endpoint: Endpoint, model: str, request: ChatRequest, *, stream: bool) -> dict[str, Any]:
-    payload: dict[str, Any] = {"messages": [_message_to_wire(m) for m in request.messages]}
+    payload: dict[str, Any] = {"messages": [_message_to_wire(m, request.carry_reasoning) for m in request.messages]}
     if endpoint.kind != "azure":
         payload["model"] = model
     if request.temperature is not None:
         payload["temperature"] = request.temperature
     if request.max_output_tokens:
         payload[endpoint.max_tokens_param] = request.max_output_tokens
+    if request.reasoning_effort in REASONING_EFFORTS:
+        payload["reasoning_effort"] = request.reasoning_effort
     if request.tools:
         payload["tools"] = [
             {

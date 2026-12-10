@@ -30,6 +30,8 @@ export function ProjectSettingsPanel({
   const [rules, setRules] = useState<PermissionRule[]>(s.permission_rules ?? []);
   const [memoryDir, setMemoryDir] = useState(s.memory_dir ?? "");
   const [memorySuggestions, setMemorySuggestions] = useState(s.memory_suggestions !== false);
+  const [maxSteps, setMaxSteps] = useState(s.max_steps?.toString() ?? "");
+  const [taskBudget, setTaskBudget] = useState(s.task_budget_usd?.toString() ?? "");
   const [memory, setMemory] = useState<ProjectMemory | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +74,8 @@ export function ProjectSettingsPanel({
           permission_rules: rules,
           memory_dir: memoryDir.trim() || undefined,
           memory_suggestions: memorySuggestions,
+          max_steps: maxSteps.trim() ? Number(maxSteps) : undefined,
+          task_budget_usd: taskBudget.trim() ? Number(taskBudget) : undefined,
         },
       });
       onSaved(saved);
@@ -158,6 +162,28 @@ export function ProjectSettingsPanel({
               <option value="on">On</option>
               <option value="off">Off</option>
             </select>
+          </label>
+        </div>
+        <div className="drawer__row">
+          <label className="auth-label">
+            Steps before pausing
+            <input
+              className="auth-input"
+              inputMode="numeric"
+              placeholder="Default: 60 chat, 200 tasks"
+              value={maxSteps}
+              onChange={(e) => setMaxSteps(e.target.value)}
+            />
+          </label>
+          <label className="auth-label">
+            Task spending limit (USD)
+            <input
+              className="auth-input"
+              inputMode="decimal"
+              placeholder="Default: 5 (0 = no limit)"
+              value={taskBudget}
+              onChange={(e) => setTaskBudget(e.target.value)}
+            />
           </label>
         </div>
         <label className="auth-label">

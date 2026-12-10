@@ -152,7 +152,7 @@ async def run_explore(ctx: ToolContext, task: str, focus: list[str] | None = Non
         if final or not calls:
             report = content.strip()
             break
-        history.append(Message(role="assistant", content=content or None, tool_calls=calls))
+        history.append(Message(role="assistant", content=content or None, tool_calls=calls, reasoning=result.reasoning))
         for call in calls:
             output = await _run_tool(ctx, by_name, call, seen)
             tool_calls_made += 1

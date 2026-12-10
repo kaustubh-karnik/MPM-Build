@@ -32,13 +32,25 @@ from app.core.settings import get_mpm_settings
 from app.db.models import LlmModel
 from app.db.session import session_scope
 from app.llm import gateway
+from app.llm.adapters.openai_compat import carried_reasoning
 from app.llm.errors import LlmError
 from app.llm.registry import resolve_role_chain
 from app.llm.types import ChatRequest, Message, StreamEvent
 
 log = logging.getLogger(__name__)
 
+# Model calls per run before it pauses for the user. Tasks run unattended, so they get more room;
+# a project can set its own with the max_steps setting. The real cost limit is the session budget.
 MAX_MODEL_CALLS_PER_RUN = 60
+MAX_MODEL_CALLS_PER_TASK = 200
+
+
+def step_limit(kind: str, settings: dict | None) -> int:
+    configured = (settings or {}).get("max_steps")
+    if isinstance(configured, int) and configured > 0:
+        return configured
+    return MAX_MODEL_CALLS_PER_TASK if kind == "task" else MAX_MODEL_CALLS_PER_RUN
+
 REPEATED_CALL_LIMIT = 3
 DEFAULT_CONTEXT_WINDOW = 32_768
 UI_RESULT_CHARS = 12_000
@@ -52,6 +64,7 @@ class ModelInfo:
     context_window: int
     native_tools: bool
     label: str
+    carry_reasoning: bool = False
 
 
 class Paused(Exception):
@@ -116,7 +129,7 @@ class Agent:
                 return await self.finish("cancelled", "Stopped by the user.")
             if self.info.budget_usd is not None and self.info.cost_usd >= self.info.budget_usd:
                 return await self.finish("idle", f"Budget of ${self.info.budget_usd:.2f} reached. Raise it or send a message to continue.")
-            if calls >= MAX_MODEL_CALLS_PER_RUN:
+            if calls >= step_limit(self.info.kind, self.info.project_settings):
                 return await self.finish("idle", f"Paused after {calls} steps. Send a message (e.g. 'continue') to keep going.")
             has_calls = await self.call_model()
             calls += 1
@@ -433,6 +446,7 @@ class Agent:
                 context_window=model.context_window or DEFAULT_CONTEXT_WINDOW,
                 native_tools=model.supports_tools is not False,
                 label=f"{model.provider.name}/{model.model_id}",
+                carry_reasoning=gateway.reasoning_carried(model.carry_reasoning, model.provider.kind, model.provider.base_url),
             )
 
     async def build_request(self, model: ModelInfo) -> tuple[ChatRequest, int]:
@@ -451,7 +465,7 @@ class Agent:
             request = ChatRequest(messages=[Message.system(system), *history], tools=tools)
         else:
             request = ChatRequest(messages=[Message.system(system), *to_text_protocol(history)])
-        return request, _estimate_tokens(request)
+        return request, _estimate_tokens(request, carry_reasoning=model.carry_reasoning)
 
     async def fit_context(self, model: ModelInfo) -> tuple[ChatRequest, int]:
         """Build the request, applying the cheapest tier that brings it under its threshold."""
@@ -527,7 +541,7 @@ class Agent:
             for c in calls
         ]
         message_id = await asyncio.to_thread(
-            store.add_message, self.info.id, "assistant", content or None, tool_calls=tool_calls
+            store.add_message, self.info.id, "assistant", content or None, tool_calls=tool_calls, reasoning=result.reasoning
         )
         usage = result.usage
         cache_read = usage.cache_read_tokens if usage else 0
@@ -660,7 +674,9 @@ def _mark_compacted(session_id: str, ids: list[int], summary: str) -> None:
         store.add_message(session_id, "summary", summary, tool_calls=[{"covers": ids}], db=db)
 
 
-def _estimate_tokens(request: ChatRequest) -> int:
+def _estimate_tokens(request: ChatRequest, *, carry_reasoning: bool = False) -> int:
     chars = sum(len(m.content or "") + sum(len(json.dumps(c.arguments)) for c in m.tool_calls) for m in request.messages)
+    if carry_reasoning:
+        chars += sum(len(carried_reasoning(m.reasoning)) for m in request.messages if m.reasoning)
     chars += sum(len(json.dumps(t.parameters)) + len(t.description) for t in request.tools)
     return int(chars / CHARS_PER_TOKEN)

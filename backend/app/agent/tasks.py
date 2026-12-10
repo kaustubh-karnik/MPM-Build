@@ -121,6 +121,20 @@ def project_info(project_id: str) -> dict[str, Any]:
         return {"id": project.id, "remote_url": project.remote_url, "profile": dict(project.profile or {})}
 
 
+# Tasks run unattended, so unless the item or the project says otherwise they stop at this spend
+# (only enforced for models with prices set in Settings → Models).
+DEFAULT_TASK_BUDGET_USD = 5.0
+
+
+def task_budget(item_budget: float | None, settings: dict | None) -> float | None:
+    if item_budget is not None:
+        return item_budget
+    configured = (settings or {}).get("task_budget_usd")
+    if configured is not None:
+        return float(configured) or None  # 0 = no limit
+    return DEFAULT_TASK_BUDGET_USD
+
+
 def start_item(item_id: str) -> str | None:
     """Turn a queued item into a running task session (worktree from the latest base). Returns the session id."""
     with session_scope() as db:
@@ -137,7 +151,7 @@ def start_item(item_id: str) -> str | None:
             return None
         session.kind = "task"
         session.status = "queued"  # counts as busy at once, so a concurrent start_next can't start a second task
-        session.budget_usd = item.budget_usd
+        session.budget_usd = task_budget(item.budget_usd, project.settings)
         session.task = {"source": item.source, "state": "baseline", "rounds": 0, "queueItem": item.id}
         prompt = item.prompt
         try:

@@ -33,6 +33,8 @@ class Message:
     tool_calls: list[ToolCall] = field(default_factory=list)
     tool_call_id: str | None = None  # for role == "tool"
     name: str | None = None  # tool name for role == "tool"
+    # Assistant only: the model's earlier reasoning; adapters send it back when the request says so.
+    reasoning: str | None = None
 
     @staticmethod
     def system(text: str) -> Message:
@@ -86,6 +88,11 @@ class ChatRequest:
     max_output_tokens: int | None = None
     # "auto" (default when tools are given), "required", or "none".
     tool_choice: str | None = None
+    # none | minimal | low | medium | high; None leaves it to the provider.
+    reasoning_effort: str | None = None
+    # Send assistant messages' reasoning back (DeepSeek, GLM, Qwen and other thinking models need it
+    # between tool calls). Set by the gateway from the model's settings.
+    carry_reasoning: bool = False
 
 
 _THINK_RE = re.compile(r"^\s*<think>(.*?)</think>\s*", re.DOTALL | re.IGNORECASE)

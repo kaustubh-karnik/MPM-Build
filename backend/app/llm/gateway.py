@@ -49,6 +49,8 @@ class Target:
     max_output_tokens: int | None = None
     input_price_per_mtok: float | None = None
     output_price_per_mtok: float | None = None
+    reasoning_effort: str | None = None
+    carry_reasoning: bool | None = None
 
     @property
     def label(self) -> str:
@@ -105,6 +107,8 @@ def load_targets(*, role: str | None = None, model_ref: str | None = None) -> li
                 max_output_tokens=e.model.max_output_tokens,
                 input_price_per_mtok=e.model.input_price_per_mtok,
                 output_price_per_mtok=e.model.output_price_per_mtok,
+                reasoning_effort=e.model.reasoning_effort,
+                carry_reasoning=e.model.carry_reasoning,
             )
             for e in entries
         ]
@@ -162,17 +166,33 @@ async def _maybe_await(value) -> None:
         await value
 
 
+def carries_reasoning(target: Target) -> bool:
+    return reasoning_carried(target.carry_reasoning, target.endpoint.kind, target.endpoint.base_url)
+
+
+def reasoning_carried(setting: bool | None, kind: str, base_url: str) -> bool:
+    """Whether to send a model's earlier reasoning back. Auto (None): yes for OpenAI-compatible servers
+    (DeepSeek, GLM, Qwen/vLLM, OpenRouter... use reasoning_content), no for OpenAI itself and Azure,
+    which keep reasoning server-side and may reject the field, and no for Anthropic (thinking blocks
+    need signatures; MPM doesn't turn extended thinking on)."""
+    if setting is not None:
+        return setting and kind != "anthropic"
+    return kind == "openai" and "api.openai.com" not in (base_url or "")
+
+
 def _effective_request(target: Target, request: ChatRequest) -> ChatRequest:
-    """Cap the output limit at what the model supports. Anthropic always needs a limit."""
+    """Apply the model's settings: output limit (Anthropic always needs one), reasoning effort and carry-over."""
     limit = request.max_output_tokens
     model_max = target.max_output_tokens
     if limit is None and target.endpoint.kind == "anthropic":
         limit = min(ANTHROPIC_DEFAULT_MAX_TOKENS, model_max or ANTHROPIC_DEFAULT_MAX_TOKENS)
     if limit and model_max and limit > model_max:
         limit = model_max
-    if limit == request.max_output_tokens:
+    effort = request.reasoning_effort or target.reasoning_effort
+    carry = carries_reasoning(target)
+    if (limit, effort, carry) == (request.max_output_tokens, request.reasoning_effort, request.carry_reasoning):
         return request
-    return replace(request, max_output_tokens=limit)
+    return replace(request, max_output_tokens=limit, reasoning_effort=effort, carry_reasoning=carry)
 
 
 async def call_target(

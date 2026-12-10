@@ -125,12 +125,13 @@ def add_message(
     tool_call_id: str | None = None,
     name: str | None = None,
     ok: bool | None = None,
+    reasoning: str | None = None,
     db: Session | None = None,
 ) -> int:
     def write(session: Session) -> int:
         message = AgentMessage(
             session_id=session_id, role=role, content=content, tool_calls=tool_calls or [], tool_call_id=tool_call_id,
-            name=name, ok=ok,
+            name=name, ok=ok, reasoning=reasoning or None,
         )  # fmt: skip
         session.add(message)
         session.flush()
@@ -212,7 +213,7 @@ def to_llm_messages(rows: list[AgentMessage]) -> list[Message]:
         elif row.role == "assistant":
             _close_orphans(messages, open_calls)
             calls = [ToolCall(id=c["id"], name=c["name"], arguments=c.get("arguments") or {}) for c in row.tool_calls or []]
-            messages.append(Message(role="assistant", content=row.content or None, tool_calls=calls))
+            messages.append(Message(role="assistant", content=row.content or None, tool_calls=calls, reasoning=row.reasoning))
             open_calls = {c.id: c.name for c in calls}
         elif row.role == "tool":
             if row.tool_call_id not in open_calls:

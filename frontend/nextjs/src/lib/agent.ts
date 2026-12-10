@@ -27,6 +27,10 @@ export interface ProjectSettings {
   instructions?: string;
   memory_dir?: string;
   memory_suggestions?: boolean;
+  /** Model calls per run before it pauses (default 60 in chat, 200 for tasks). */
+  max_steps?: number;
+  /** Spending limit for queued tasks without their own (default $5; 0 = none). */
+  task_budget_usd?: number;
 }
 
 export interface Project {

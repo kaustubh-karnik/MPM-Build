@@ -30,6 +30,47 @@ function PriceInput({ model, field, onSaved }: { model: LlmModel; field: "inputP
   );
 }
 
+const EFFORTS = ["none", "minimal", "low", "medium", "high"];
+
+function ReasoningInputs({ model, onSaved }: { model: LlmModel; onSaved: (m: LlmModel) => void }) {
+  const carry = model.carryReasoning === null ? "auto" : model.carryReasoning ? "on" : "off";
+  return (
+    <div className="llm-reasoning">
+      <select
+        className="llm-price"
+        value={model.reasoningEffort ?? ""}
+        onChange={async (e) => onSaved(await llmApi.updateModel(model.id, { reasoningEffort: e.target.value }))}
+        aria-label="Reasoning effort"
+        title="Reasoning effort sent with each request (thinking models). Default: the provider decides."
+      >
+        <option value="">effort: default</option>
+        {EFFORTS.map((effort) => (
+          <option key={effort} value={effort}>
+            effort: {effort}
+          </option>
+        ))}
+      </select>
+      <select
+        className="llm-price"
+        value={carry}
+        onChange={async (e) =>
+          onSaved(
+            await llmApi.updateModel(model.id, {
+              carryReasoning: e.target.value === "auto" ? null : e.target.value === "on",
+            }),
+          )
+        }
+        aria-label="Send reasoning back"
+        title="Send the model's earlier reasoning back on later calls. Thinking models (DeepSeek, GLM, Qwen) work better with it. Auto: on, except OpenAI, Azure and Anthropic."
+      >
+        <option value="auto">carry: auto</option>
+        <option value="on">carry: on</option>
+        <option value="off">carry: off</option>
+      </select>
+    </div>
+  );
+}
+
 export function ProviderCard({ provider, onChanged }: { provider: Provider; onChanged: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -193,6 +234,7 @@ export function ProviderCard({ provider, onChanged }: { provider: Provider; onCh
             <th>Context</th>
             <th>Capabilities</th>
             <th title="USD per million tokens">$ in / out per 1M</th>
+            <th title="Reasoning effort, and whether the model's reasoning is sent back on later calls">Reasoning</th>
             <th />
           </tr>
         </thead>
@@ -212,6 +254,9 @@ export function ProviderCard({ provider, onChanged }: { provider: Provider; onCh
               <td className="llm-table__prices">
                 <PriceInput model={model} field="inputPricePerMtok" onSaved={replaceModel} />
                 <PriceInput model={model} field="outputPricePerMtok" onSaved={replaceModel} />
+              </td>
+              <td>
+                <ReasoningInputs model={model} onSaved={replaceModel} />
               </td>
               <td className="llm-table__actions">
                 <button
@@ -246,7 +291,7 @@ export function ProviderCard({ provider, onChanged }: { provider: Provider; onCh
           ))}
           {models.length === 0 && (
             <tr>
-              <td colSpan={5} className="auth-hint">
+              <td colSpan={6} className="auth-hint">
                 No models enabled. Use “Manage models” to pick some.
               </td>
             </tr>

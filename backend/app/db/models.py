@@ -132,6 +132,10 @@ class LlmModel(Base):
     supports_tools: Mapped[bool | None] = mapped_column(Boolean)
     supports_streaming: Mapped[bool | None] = mapped_column(Boolean)
     supports_vision: Mapped[bool | None] = mapped_column(Boolean)
+    # Sent as reasoning_effort (none|minimal|low|medium|high); None = don't send, the provider's default applies.
+    reasoning_effort: Mapped[str | None] = mapped_column(String(20))
+    # Send the model's own reasoning back with its earlier turns. None = auto (on, except OpenAI and Azure).
+    carry_reasoning: Mapped[bool | None] = mapped_column(Boolean)
     # USD per million tokens; optional, used for cost tracking and budgets.
     input_price_per_mtok: Mapped[float | None] = mapped_column(Float)
     output_price_per_mtok: Mapped[float | None] = mapped_column(Float)
@@ -297,6 +301,8 @@ class AgentMessage(Base):
     session_id: Mapped[str] = mapped_column(ForeignKey("agent_sessions.id", ondelete="CASCADE"), index=True)
     role: Mapped[str] = mapped_column(String(20))  # user | assistant | tool | summary
     content: Mapped[str | None] = mapped_column(Text)
+    # Assistant only: the model's reasoning for this turn, sent back to providers that use it.
+    reasoning: Mapped[str | None] = mapped_column(Text)
     tool_calls: Mapped[list[Any]] = mapped_column(JSON, default=list)  # [{id, name, arguments}]
     tool_call_id: Mapped[str | None] = mapped_column(String(100))
     name: Mapped[str | None] = mapped_column(String(100))

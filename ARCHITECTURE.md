@@ -72,7 +72,7 @@ Local development without Docker: SQLite in `./.mpm-data`, no Redis, and command
    - **Task baseline.** For a task, run the test baseline.
    - **The loop.** Fit the context (mask old results at 55% of the window, summarise at 80%). Call the model through the gateway (streaming; native tool calls, or a text tool protocol for models without them). Check each tool call against the permissions and run it.
    - **Stopping.** When the model stops calling tools, a chat session goes `idle`. A task first goes through the verification gate, which may send it back for up to two recovery rounds.
-   - **Limits.** Budget and step limits (60 model calls per run) pause the run with a message.
+   - **Limits.** Budget and step limits pause the run with a message. Steps are model calls per run: 60 in chat and 200 in Task mode by default, or the project's `max_steps`. Queued tasks get a $5 budget unless the task or the project's `task_budget_usd` says otherwise (0 = no limit; only enforced for models with prices set).
 4. **Events.** Everything the loop does is appended to `agent_events` and streamed over SSE (`GET /api/sessions/{id}/events`). The browser rebuilds the timeline, terminal, tests and usage from them. Main types:
    - `status`, `user.message`, `assistant.delta`, `reasoning.delta`, `assistant.message`, `usage`;
    - `tool.start`, `tool.output`, `tool.result`, `test.result`;
@@ -111,6 +111,7 @@ Local development without Docker: SQLite in `./.mpm-data`, no Redis, and command
 - **Roles.** `main` (the agent) and `fast` (summaries, commit messages, reflection, explore). Each is an ordered chain of models; `fast` falls back to the `main` chain.
 - **Retries and fallback.** Transient errors (rate limit, timeout, connection, 5xx) are retried with backoff, then the next model in the chain is tried. A "context length exceeded" error triggers compaction and one retry.
 - **Adapters.** OpenAI-compatible (OpenAI, Azure, Gemini, Groq, Cerebras, OpenRouter, Mistral, DeepSeek, xAI, Together, Fireworks, Ollama, LM Studio, vLLM…) and Anthropic, with prompt caching.
+- **Reasoning models.** Each model has a reasoning effort (sent as `reasoning_effort`; unset = provider default) and a carry-over setting. With carry-over on, the model's reasoning is stored with its message (`agent_messages.reasoning`) and sent back as `reasoning_content` on later calls, so thinking models (DeepSeek, GLM, Qwen on vLLM) keep their train of thought between tool calls. Auto is on for OpenAI-compatible servers and off for OpenAI itself, Azure and Anthropic. Carried reasoning is capped at 16,000 characters per message (keeping the end), deterministically, so the prompt cache keeps working.
 - **Usage and cost.** Usage is normalized: input includes cached tokens, cache reads cost 0.1× and cache writes 1.25×. Every call is recorded in `llm_usage`.
 - **URL checks.** Provider and integration URLs pass through `net.py`, which always refuses cloud metadata endpoints (such as 169.254.169.254).
 

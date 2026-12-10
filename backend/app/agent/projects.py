@@ -13,8 +13,9 @@ from app.core.settings import get_mpm_settings
 
 PROJECT_SETTING_KEYS = {
     "setup_command", "test_command", "sandbox_image", "network", "env", "permission_rules", "instructions",
-    "memory_dir", "memory_suggestions",
+    "memory_dir", "memory_suggestions", "max_steps", "task_budget_usd",
 }  # fmt: skip
+MAX_STEPS_RANGE = (10, 1000)
 _GIT_URL = re.compile(r"^(https?://[^\s]+|ssh://[^\s]+|git@[\w.-]+:[^\s]+)$")
 
 
@@ -153,6 +154,23 @@ def clean_settings(raw: dict[str, Any]) -> dict[str, Any]:
             value = str(raw[key]).strip()
             if value:
                 out[key] = value[:20000] if key == "instructions" else value[:2000]
+    if "max_steps" in raw and raw["max_steps"] not in (None, ""):
+        try:
+            steps = int(raw["max_steps"])
+        except (TypeError, ValueError) as exc:
+            raise ProjectError("max_steps must be a whole number.") from exc
+        low, high = MAX_STEPS_RANGE
+        if not low <= steps <= high:
+            raise ProjectError(f"max_steps must be between {low} and {high}.")
+        out["max_steps"] = steps
+    if "task_budget_usd" in raw and raw["task_budget_usd"] not in (None, ""):
+        try:
+            budget = float(raw["task_budget_usd"])
+        except (TypeError, ValueError) as exc:
+            raise ProjectError("task_budget_usd must be a number.") from exc
+        if budget < 0:
+            raise ProjectError("task_budget_usd can't be negative.")
+        out["task_budget_usd"] = budget  # 0 = no limit
     if "network" in raw and raw["network"] is not None:
         if raw["network"] not in ("on", "off"):
             raise ProjectError("network must be 'on' or 'off'.")

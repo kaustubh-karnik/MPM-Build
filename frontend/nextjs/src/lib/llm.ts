@@ -32,6 +32,10 @@ export interface LlmModel {
   maxOutputTokens: number | null;
   supportsTools: boolean | null;
   supportsStreaming: boolean | null;
+  /** none | minimal | low | medium | high; null = the provider's default. */
+  reasoningEffort: string | null;
+  /** Send the model's reasoning back on later calls. null = auto (on, except OpenAI, Azure and Anthropic). */
+  carryReasoning: boolean | null;
   inputPricePerMtok: number | null;
   outputPricePerMtok: number | null;
   lastProbeAt: string | null;
