@@ -1,4 +1,4 @@
-.PHONY: help sandbox-image up down logs ps build env test test-backend eval lint lint-backend lint-frontend install-backend install-backend-global install-backend-venv install-frontend install-all run-backend run-frontend run-all
+.PHONY: help sandbox-image up down logs ps build env test test-backend eval lint lint-backend lint-frontend install-backend install-backend-global install-backend-venv install-frontend install-all run-backend run-frontend run-all benchmark-list benchmark-export
 
 ifeq ($(OS),Windows_NT)
 BACKEND_VENV_PYTHON := backend/.venv/Scripts/python.exe
@@ -14,6 +14,11 @@ help:
 	@echo "  make up                     Build and start MPM (http://localhost:3000)"
 	@echo "  make sandbox-image          Build the image agent sandboxes run in (make up does this)"
 	@echo "  make down / logs / ps       Stop / follow logs / list services"
+	@echo ""
+	@echo "Benchmarks (recorded runs shown at /benchmarks):"
+	@echo "  make benchmark-list         Projects and their finished task sessions"
+	@echo "  make benchmark-export PROJECT=<name> NAME=\"ShopStack incidents\" [ID=shopstack] [SINCE=2026-12-12]"
+	@echo "                              Save them to frontend/nextjs/benchmarks/<ID>.json (ID defaults to PROJECT), then make up"
 	@echo ""
 	@echo "Checks:"
 	@echo "  make test                   Backend tests"
@@ -66,6 +71,19 @@ logs:
 
 ps:
 	docker compose ps
+
+# Snapshots of real task runs for the /benchmarks pages (see backend/app/benchmarks.py).
+BENCH_ID = $(if $(ID),$(ID),$(PROJECT))
+
+benchmark-list:
+	docker compose exec -T api python -m app.benchmarks list
+
+benchmark-export:
+	@test -n "$(PROJECT)" || (echo "PROJECT=<project name or id> is required" && exit 1)
+	docker compose exec -T -e MPM_GIT_COMMIT=$(shell git rev-parse HEAD) api python -m app.benchmarks export \
+		--project "$(PROJECT)" --id "$(BENCH_ID)" $(if $(NAME),--name "$(NAME)") $(if $(SINCE),--since "$(SINCE)") \
+		> frontend/nextjs/benchmarks/$(BENCH_ID).json
+	@echo "Saved frontend/nextjs/benchmarks/$(BENCH_ID).json. Run make up to rebuild the web app, then open /benchmarks."
 
 # Creates .env with a random Postgres password and master key (never overwrites).
 env:

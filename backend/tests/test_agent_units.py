@@ -231,7 +231,8 @@ def test_docker_sandbox_creates_locked_down_container_and_execs(monkeypatch, tmp
     assert not any("KEY" in e or "TOKEN" in e for e in create["Env"])
     exec_body = next(body for method, path, body in seen if path == "/containers/c1/exec")
     # --wait: without it setsid forks (exec'd processes lead their group) and the exec ends at once.
-    assert exec_body["Cmd"][:4] == ["setsid", "--wait", "bash", "-c"] and "pytest -q" in exec_body["Cmd"][4]
+    # The command itself rides in MPM_EXEC_COMMAND (see DockerSandbox.exec: it keeps script's log header one line).
+    assert exec_body["Cmd"][:4] == ["setsid", "--wait", "bash", "-c"] and "MPM_EXEC_COMMAND=pytest -q" in exec_body["Env"]
     assert "FOO=1" in exec_body["Env"] and "CI=1" in exec_body["Env"]
 
 
@@ -298,3 +299,20 @@ def test_local_sandbox_cancel_right_at_start_returns_quickly(tmp_path):
     result = asyncio.run(LocalSandbox().exec("sleep 30", cwd=tmp_path, cancelled=cancelled))
     assert result.cancelled and result.exit_code is None
     assert time.monotonic() - started < 12
+
+
+def test_docker_check_falls_back_instead_of_crashing_without_unix_sockets(monkeypatch):
+    """Windows Python has no AF_UNIX: the check must say 'no Docker' (local driver), not raise."""
+    import asyncio
+
+    from app.agent import sandbox
+    from app.core.settings import reset_mpm_settings_cache
+
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
+    monkeypatch.delenv("MPM_DOCKER_HOST", raising=False)
+    monkeypatch.delenv("MPM_SANDBOX_DRIVER", raising=False)
+    reset_mpm_settings_cache()
+    monkeypatch.delattr(sandbox.socket, "AF_UNIX", raising=False)
+    assert asyncio.run(sandbox.docker_available()) is False
+    assert asyncio.run(sandbox.resolve_driver()) == "local"
+    reset_mpm_settings_cache()

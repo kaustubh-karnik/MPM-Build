@@ -21,6 +21,9 @@ export default function LandingPage() {
             <a href="#technical" className="landing-nav-link">
               Technical
             </a>
+            <Link href="/benchmarks" className="landing-nav-link">
+              Benchmarks
+            </Link>
             <Link href="/projects" className="landing-nav-cta">
               Launch App
             </Link>

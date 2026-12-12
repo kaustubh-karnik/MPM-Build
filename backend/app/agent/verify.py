@@ -4,7 +4,8 @@ Before the agent changes anything, the project's tests run once on the untouched
 base commit). When the agent says it's finished, they run again and the two runs are compared:
 
 - passed:     everything passes now, or some tests that failed before pass now and nothing that passed before fails.
-- failed:     a test that passed before fails now, the test run broke, or nothing that was failing got fixed.
+- failed:     a test that passed before fails now, the test run broke, fewer tests run than before (a test file
+              stopped loading), or nothing that was failing got fixed.
               The agent gets the evidence and another try (at most MAX_RECOVERY_ROUNDS).
 - infra:      the tests can't run here at all (they didn't run before the change either): stop and say why,
               instead of burning tokens.
@@ -98,6 +99,14 @@ def _count(run: dict, key: str) -> int | None:
     return int(value) if isinstance(value, int) else None
 
 
+def _total(run: dict) -> int | None:
+    """Tests that ran (passed + failed + errors), or None when the runner didn't report counts."""
+    passed, failed = _count(run, "passed"), _count(run, "failed")
+    if passed is None and failed is None:
+        return None
+    return (passed or 0) + (failed or 0) + (_count(run, "errors") or 0)
+
+
 def evaluate(baseline: dict | None, after: dict | None, *, changed: int, command: str | None) -> dict:
     """Compare the test runs before and after the change. Returns {verdict, reason, fixed, newFailures, retry}."""
     if changed == 0:
@@ -120,6 +129,14 @@ def evaluate(baseline: dict | None, after: dict | None, *, changed: int, command
                     "reason": f"`{command}` doesn't run in this environment (it didn't before the change either). "
                               "Fix the project's setup or test command."}  # fmt: skip
         return {**result, "verdict": "failed", "retry": True, "reason": "The tests no longer run: the change broke the test run itself."}
+    # Tests that stop running are not fixed: a test file that crashes on import (a broken dependency, a syntax error)
+    # drops its tests from the count, and a failing test that disappears would otherwise read as a fix.
+    before_total, after_total = _total(baseline), _total(after)
+    if before_total is not None and after_total is not None and after_total < before_total:
+        missing = before_total - after_total
+        return {**result, "fixed": [], "verdict": "failed", "retry": True,
+                "reason": f"{missing} test(s) that ran before the change no longer run ({before_total} before, {after_total} now): "
+                          "a test file probably fails to load. Tests that stop running don't count as fixed."}  # fmt: skip
     if after_outcome == "passed":
         reason = "All tests pass." + (f" Fixed: {len(fixed)} test(s) that failed before." if fixed else "")
         return {**result, "verdict": "passed", "reason": reason, "retry": False}

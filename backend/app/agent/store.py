@@ -212,7 +212,7 @@ def to_llm_messages(rows: list[AgentMessage]) -> list[Message]:
             messages.append(Message.user(row.content or ""))
         elif row.role == "assistant":
             _close_orphans(messages, open_calls)
-            calls = [ToolCall(id=c["id"], name=c["name"], arguments=c.get("arguments") or {}) for c in row.tool_calls or []]
+            calls = [ToolCall(id=c["id"], name=c["name"], arguments=c.get("arguments") or {}, extra=c.get("extra")) for c in row.tool_calls or []]
             messages.append(Message(role="assistant", content=row.content or None, tool_calls=calls, reasoning=row.reasoning))
             open_calls = {c.id: c.name for c in calls}
         elif row.role == "tool":

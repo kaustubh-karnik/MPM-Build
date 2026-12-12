@@ -17,12 +17,14 @@ import json
 import logging
 from dataclasses import dataclass
 
+import httpx
+
 from app.agent import context as ctx_mod
 from app.agent import gitops, repo_memory, store, verify
 from app.agent.events import EventSink, last_event_id
 from app.agent.permissions import decide
 from app.agent.prompts import build_system_prompt
-from app.agent.sandbox import DockerSandbox, Sandbox, sandbox_for
+from app.agent.sandbox import DockerError, DockerSandbox, Sandbox, sandbox_for
 from app.agent.tasks import task_out as tasks_out
 from app.agent.textproto import parse_tool_calls, to_text_protocol, tools_prompt
 from app.agent.tools import TOOLS_BY_NAME, ToolContext, ToolError, ToolResult, tools_for_mode
@@ -397,6 +399,14 @@ class Agent:
             result = ToolResult(str(exc), ok=False, summary=str(exc).splitlines()[0][:160])
         except (OSError, ValueError, TypeError, gitops.GitError) as exc:
             result = ToolResult(f"{name} failed: {type(exc).__name__}: {exc}", ok=False, summary=f"failed: {exc}"[:160])
+        except (httpx.HTTPError, DockerError) as exc:
+            # The sandbox connection failed mid-tool (Docker restarted, the socket proxy dropped the connection):
+            # the agent gets a failed tool call it can react to, instead of the whole session ending in an error.
+            result = ToolResult(
+                f"{name} failed: the sandbox connection broke ({type(exc).__name__}: {exc}). "
+                "The command may or may not have finished; check its effects before retrying.",
+                ok=False, summary=f"sandbox connection failed: {type(exc).__name__}"[:160],
+            )  # fmt: skip
         if isinstance(self.sandbox, DockerSandbox) and self.sandbox.container_id and self.sandbox.container_id != self.info.sandbox_id:
             self.info.sandbox_id = self.sandbox.container_id
             await asyncio.to_thread(store.update_session, self.info.id, sandbox_id=self.info.sandbox_id)
@@ -537,7 +547,8 @@ class Agent:
         if not model.native_tools:
             content, calls = parse_tool_calls(content)
         tool_calls = [
-            {"id": c.id, "name": c.name, "arguments": c.arguments, **({"arguments_error": c.arguments_error} if c.arguments_error else {})}
+            {"id": c.id, "name": c.name, "arguments": c.arguments, **({"arguments_error": c.arguments_error} if c.arguments_error else {}),
+             **({"extra": c.extra} if c.extra else {})}
             for c in calls
         ]
         message_id = await asyncio.to_thread(

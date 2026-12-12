@@ -92,27 +92,42 @@ _GO_PASS = re.compile(r"^--- PASS: (\S+)", re.MULTILINE)
 _CARGO = re.compile(r"test result: \w+\. (\d+) passed; (\d+) failed; \d+ ignored")
 
 
+def _add(counts: dict, key: str, number: int) -> None:
+    counts[key] = (counts[key] or 0) + number
+
+
 def parse_test_output(output: str, exit_code: int | None) -> dict:
-    """Best-effort structured result. `passed`/`failed` are None when the runner wasn't recognised."""
+    """Best-effort structured result. `passed`/`failed` are None when the runner wasn't recognised.
+
+    One command may run several suites (`pytest ...; npx jest ...` in a repo with two services): the counts of
+    every pytest and jest/vitest summary in the output are added up and their failing tests listed together,
+    so a regression in any of them reaches the verification gate. `runner` is then e.g. "pytest+jest".
+    """
     counts = {"passed": None, "failed": None, "errors": None, "skipped": None}
     failing: list[str] = []
-    runner = "unknown"
+    runners: list[str] = []
 
-    summaries = _PYTEST_SUMMARY.findall(output) or _PYTEST_SHORT.findall(output)
-    if summaries and _COUNT.search(summaries[-1]):
-        runner = "pytest"
-        for number, label in _COUNT.findall(summaries[-1]):
-            key = {"error": "errors", "errors": "errors"}.get(label, label)
-            if key in counts:
-                counts[key] = int(number)
-        failing = _PYTEST_FAILED.findall(output)
-    elif _JEST_TESTS.search(output) or _VITEST_TESTS.search(output):
-        runner = "jest" if _JEST_TESTS.search(output) else "vitest"
-        line = (_JEST_TESTS.findall(output) or _VITEST_TESTS.findall(output))[-1]
-        for number, label in re.findall(r"(\d+) (passed|failed|skipped|todo)", line):
-            if label in counts:
-                counts[label] = int(number)
-        failing = [name for name in _JEST_FAILED.findall(output) if "›" in name or "." in name][:50]
+    summaries = [s for s in (_PYTEST_SUMMARY.findall(output) or _PYTEST_SHORT.findall(output)) if _COUNT.search(s)]
+    if summaries:
+        runners.append("pytest")
+        for summary in summaries:
+            for number, label in _COUNT.findall(summary):
+                key = {"error": "errors", "errors": "errors"}.get(label, label)
+                if key in counts:
+                    _add(counts, key, int(number))
+        failing += _PYTEST_FAILED.findall(output)
+    js_lines = _JEST_TESTS.findall(output) or _VITEST_TESTS.findall(output)
+    if js_lines:
+        runners.append("jest" if _JEST_TESTS.search(output) else "vitest")
+        for line in js_lines:
+            for number, label in re.findall(r"(\d+) (passed|failed|skipped|todo)", line):
+                if label in counts:
+                    _add(counts, label, int(number))
+        failing += [name for name in _JEST_FAILED.findall(output) if "›" in name or "." in name][:50]
+    failing = list(dict.fromkeys(failing))  # jest repeats failures in its end-of-run summary
+    runner = "+".join(runners) or "unknown"
+    if runners:
+        pass  # Go and Cargo below are only tried when no pytest/jest summary was found.
     elif _GO_FAIL.search(output) or _GO_PASS.search(output) or re.search(r"^(ok|FAIL)\s+\S+", output, re.MULTILINE):
         runner = "go"
         failing = _GO_FAIL.findall(output)

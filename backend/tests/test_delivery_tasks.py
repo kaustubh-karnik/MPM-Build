@@ -39,7 +39,7 @@ def test_gate_verdicts():
     still = verify.evaluate(before, run("failed", ["t::a"], passed=5, failed=1), changed=1, command="pytest")
     assert still["verdict"] == "failed" and still["retry"]
 
-    partial = verify.evaluate(run("failed", ["a", "b"], failed=2), run("failed", ["b"], failed=1), changed=1, command="pytest")
+    partial = verify.evaluate(run("failed", ["a", "b"], failed=2), run("failed", ["b"], passed=1, failed=1), changed=1, command="pytest")
     assert partial["verdict"] == "passed" and partial["fixed"] == ["a"]
 
     infra = verify.evaluate(run("error"), run("error"), changed=1, command="pytest")

@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shlex
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -36,6 +38,7 @@ CancelCheck = Callable[[], "Awaitable[bool]"]
 DEFAULT_TIMEOUT_SECONDS = 600
 MAX_OUTPUT_CHARS = 200_000
 CANCEL_POLL_SECONDS = 1.0
+LOG_POLL_SECONDS = 5.0  # after the live stream is lost: how often to read new output from the exec's log file
 KILL_GRACE_SECONDS = 3.0
 
 # Variables a build or test may legitimately need. Everything else (API keys, tokens,
@@ -272,6 +275,12 @@ def _docker_client(timeout: float | None = 30.0) -> httpx.AsyncClient:
     host = get_mpm_settings().docker_host or os.environ.get("DOCKER_HOST") or "unix:///var/run/docker.sock"
     if _transport_override is not None:
         return httpx.AsyncClient(transport=_transport_override, base_url="http://docker", timeout=timeout)
+    if host.startswith("unix://") and not hasattr(socket, "AF_UNIX"):
+        # Windows: Docker Desktop listens on a named pipe, which httpx can't use. Run MPM with
+        # Docker Compose instead, or point MPM_DOCKER_HOST at a tcp:// endpoint.
+        raise DockerError("Docker isn't reachable from Windows Python over a Unix socket; set MPM_DOCKER_HOST=tcp://…")
+    if host.startswith("npipe://"):
+        raise DockerError("Named-pipe DOCKER_HOST isn't supported; set MPM_DOCKER_HOST=tcp://…")
     if host.startswith("unix://"):
         transport = httpx.AsyncHTTPTransport(uds=host[len("unix://") :])
         return httpx.AsyncClient(transport=transport, base_url="http://docker", timeout=timeout)
@@ -287,7 +296,7 @@ async def docker_available() -> bool:
         async with _docker_client(timeout=3) as client:
             response = await client.get("/_ping")
         return response.status_code == 200
-    except (httpx.HTTPError, DockerError, OSError):
+    except Exception:  # noqa: BLE001 - any failure means "no Docker here": fall back to the local driver
         return False
 
 
@@ -348,6 +357,23 @@ def _mount(path: Path, *, read_only: bool) -> dict:
     if read_only:
         mount["ReadOnly"] = True
     return mount
+
+
+_SCRIPT_FOOTER = re.compile(r"\n?Script done on [^\n]*\n?\Z")
+
+
+def _demux(raw: bytes) -> bytes:
+    """Docker's multiplexed stream (exec without a TTY): 8-byte frame headers, stdout frames only."""
+    out = bytearray()
+    i = 0
+    while i + 8 <= len(raw):
+        kind, size = raw[i], int.from_bytes(raw[i + 4 : i + 8], "big")
+        if kind not in (1, 2) or raw[i + 1 : i + 4] != b"\0\0\0":
+            return raw  # not multiplexed after all
+        if kind == 1:
+            out += raw[i + 8 : i + 8 + size]
+        i += 8 + size
+    return bytes(out)
 
 
 class DockerSandbox:
@@ -413,8 +439,11 @@ class DockerSandbox:
             await _check(await client.post(f"/containers/{self.container_id}/start"), "start sandbox")
             return self.container_id
 
-    async def _exec_once(self, client: httpx.AsyncClient, argv: list[str], cwd: str | None, env: dict[str, str]) -> str:
-        body = {"Cmd": argv, "AttachStdout": True, "AttachStderr": True, "Tty": True, "Env": [f"{k}={v}" for k, v in env.items()]}
+    async def _exec_once(
+        self, client: httpx.AsyncClient, argv: list[str], cwd: str | None, env: dict[str, str], *, tty: bool = True
+    ) -> str:
+        # tty=False for reading bytes back unchanged: a terminal would turn every "\n" into "\r\n" again.
+        body = {"Cmd": argv, "AttachStdout": True, "AttachStderr": True, "Tty": tty, "Env": [f"{k}={v}" for k, v in env.items()]}
         if cwd:
             body["WorkingDir"] = cwd
         response = await _check(await client.post(f"/containers/{self.container_id}/exec", json=body), "exec")
@@ -424,15 +453,27 @@ class DockerSandbox:
         started = time.monotonic()
         await self.ensure_started()
         marker = uuid.uuid4().hex[:12]
-        pidfile = f"/tmp/mpm-exec-{marker}.pid"
+        pidfile, childpid, logfile = (f"/tmp/mpm-exec-{marker}.{ext}" for ext in ("pid", "child", "log"))
         # setsid gives the command its own process group so a cancel/timeout kills all of it.
         # --wait matters: an exec'd process is already a group leader, so setsid forks, and
         # without --wait the exec would end at once with exit code 0 and no output.
-        wrapped = f"echo $$ > {pidfile}; exec bash -lc {shlex.quote(command)}"
+        # `script` keeps the command on a terminal and also writes its output to a log file, so output printed after
+        # the live stream drops (see _wait_detached) isn't lost. It runs the command in a session of its own, whose
+        # pid goes to `childpid` so a kill reaches it too. Without `script` in the image, run the command directly.
+        # The command travels in an env var: script copies its -c argument into the log's first line, which
+        # must stay one line (a multi-line command would break reading the log past it).
+        inner = f'echo $$ > {childpid}; exec bash -lc "$MPM_EXEC_COMMAND"'
+        wrapped = (
+            "find /tmp -maxdepth 1 -name 'mpm-exec-*' -mmin +120 -delete 2>/dev/null; "
+            f"echo $$ > {pidfile}; "
+            f"if command -v script >/dev/null 2>&1; then exec script -qfec {shlex.quote(inner)} {logfile}; "
+            'else exec bash -lc "$MPM_EXEC_COMMAND"; fi'
+        )
         argv = ["setsid", "--wait", "bash", "-c", wrapped]
         extra = {k: v for k, v in safe_env(env).items() if k in _FORCED_ENV or k in (env or {})}
+        extra["MPM_EXEC_COMMAND"] = command
         buffer = _OutputBuffer()
-        state = {"timed_out": False, "cancelled": False}
+        state = {"timed_out": False, "cancelled": False, "received": 0}
 
         async with _docker_client(timeout=None) as client:
             exec_id = await self._exec_once(client, argv, str(cwd), extra)
@@ -440,8 +481,11 @@ class DockerSandbox:
             async def kill():
                 try:
                     kill_id = await self._exec_once(
-                        client, ["bash", "-c", f"kill -KILL -- -$(cat {pidfile}) 2>/dev/null; rm -f {pidfile}"], None, {}
-                    )
+                        client,
+                        ["bash", "-c", f"for f in {pidfile} {childpid}; do [ -s $f ] && kill -KILL -- -$(cat $f) 2>/dev/null; done; "
+                                       f"rm -f {pidfile} {childpid}"],
+                        None, {},
+                    )  # fmt: skip
                     await client.post(f"/exec/{kill_id}/start", json={"Detach": True, "Tty": True})
                 except (httpx.HTTPError, DockerError):
                     pass
@@ -450,6 +494,7 @@ class DockerSandbox:
                 async with client.stream("POST", f"/exec/{exec_id}/start", json={"Detach": False, "Tty": True}) as response:
                     await _check(response, "exec start")
                     async for chunk in response.aiter_bytes():
+                        state["received"] += len(chunk)
                         text = chunk.decode("utf-8", errors="replace")
                         buffer.add(text)
                         if on_output:
@@ -472,9 +517,33 @@ class DockerSandbox:
             watcher = asyncio.create_task(watchdog(stream_task))
             try:
                 await stream_task
+            except httpx.TransportError as exc:
+                # The attach stream can drop while the command still runs: the socket proxy closes a connection
+                # that has been silent for 10 minutes (a hung test run prints nothing). Losing the stream mustn't
+                # fail the session: follow the exec by polling, and keep the timeout and cancel working.
+                note = f"\n[mpm: lost the live output ({type(exc).__name__}); following the command's log]\n"
+                buffer.add(note)
+                if on_output:
+                    await _maybe_await(on_output(note))
+
+                async def catch_up(final: bool = False) -> None:
+                    text = await self._read_log(client, logfile, state["received"], final=final)
+                    if text:
+                        state["received"] += len(text.encode("utf-8"))
+                        buffer.add(text)
+                        if on_output:
+                            await _maybe_await(on_output(text))
+
+                await self._wait_detached(client, exec_id, started + timeout, cancelled, state, kill, catch_up)
+                await catch_up(final=True)
             finally:
                 watcher.cancel()
             info = (await client.get(f"/exec/{exec_id}/json")).json()
+            try:  # the log only matters while the command may still be running; don't let them pile up in /tmp
+                cleanup_id = await self._exec_once(client, ["rm", "-f", pidfile, childpid, logfile], None, {})
+                await client.post(f"/exec/{cleanup_id}/start", json={"Detach": True, "Tty": True})
+            except (httpx.HTTPError, DockerError):
+                pass  # the wrapper's own sweep removes leftovers after two hours
 
         killed = state["timed_out"] or state["cancelled"]
         return ExecResult(
@@ -485,6 +554,44 @@ class DockerSandbox:
             cancelled=state["cancelled"],
             truncated=buffer.truncated,
         )
+
+    @staticmethod
+    async def _wait_detached(
+        client: httpx.AsyncClient, exec_id: str, deadline: float, cancelled, state: dict, kill, catch_up
+    ) -> None:
+        """Poll an exec whose output stream was lost until it ends, times out or is cancelled (then kill it),
+        reading new output from its log file every LOG_POLL_SECONDS meanwhile."""
+        next_read = time.monotonic() + LOG_POLL_SECONDS
+        while not (state["timed_out"] or state["cancelled"]):
+            info = (await _check(await client.get(f"/exec/{exec_id}/json"), "exec status")).json()
+            if not info.get("Running"):
+                return
+            if time.monotonic() > deadline:
+                state["timed_out"] = True
+            elif cancelled and await cancelled():
+                state["cancelled"] = True
+            else:
+                if time.monotonic() >= next_read:
+                    await catch_up()
+                    next_read = time.monotonic() + LOG_POLL_SECONDS
+                await asyncio.sleep(CANCEL_POLL_SECONDS)
+        await kill()
+
+    async def _read_log(self, client: httpx.AsyncClient, logfile: str, offset: int, *, final: bool) -> str:
+        """Output the command wrote to its `script` log past `offset` bytes of output (the log's first line is
+        script's header, which isn't output). With final, drop script's closing line. "" if there is no log."""
+        read = f"[ -f {logfile} ] && h=$(head -n1 {logfile} | wc -c) && tail -c +$((h + {offset} + 1)) {logfile}"
+        if final:
+            read += f"; rm -f {logfile}"
+        try:
+            exec_id = await self._exec_once(client, ["bash", "-c", read], None, {}, tty=False)
+            response = await _check(await client.post(f"/exec/{exec_id}/start", json={"Detach": False, "Tty": False}), "read log")
+        except (httpx.HTTPError, DockerError):
+            return ""
+        text = _demux(response.content).decode("utf-8", errors="replace")
+        if final:
+            text = _SCRIPT_FOOTER.sub("", text)
+        return text
 
     async def stop(self) -> None:
         if not self.container_id:

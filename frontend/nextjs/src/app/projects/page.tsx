@@ -166,6 +166,7 @@ export default function ProjectsPage() {
           <Link href="/projects">Projects</Link>
           <Link href="/settings/models">Settings</Link>
           <Link href="/settings/integrations">Integrations</Link>
+          <Link href="/benchmarks">Benchmarks</Link>
         </nav>
       </header>
       <main className="settings-page projects__main">

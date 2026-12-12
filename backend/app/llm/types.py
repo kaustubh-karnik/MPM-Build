@@ -24,6 +24,9 @@ class ToolCall:
     raw_arguments: str = ""
     # Set when the model produced arguments that are not a JSON object.
     arguments_error: str | None = None
+    # Provider data that must go back with the call on later turns, as received: Gemini 3 puts the
+    # call's thought signature in `extra_content` and rejects the next request without it.
+    extra: dict[str, Any] | None = None
 
 
 @dataclass

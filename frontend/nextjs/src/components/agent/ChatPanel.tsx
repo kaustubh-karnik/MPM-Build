@@ -222,12 +222,37 @@ function TimelineEntry({
   item,
   onDecide,
   onAnswer,
+  readOnly,
 }: {
   sessionId: string;
   item: TimelineItem;
   onDecide: (approvalId: string, decision: "approve" | "deny", always: boolean, note?: string) => Promise<void>;
   onAnswer: (text: string) => void;
+  readOnly?: boolean;
 }) {
+  if (readOnly && item.kind === "approval") {
+    return (
+      <div className="approval-card approval-card--decided">
+        <p className="approval-card__title">
+          {item.decision ? (item.decision === "approved" ? "Approved" : "Declined") : "Approval requested"} · {describeTool(item)}
+        </p>
+        {item.reason && <p className="auth-hint">{item.reason}</p>}
+      </div>
+    );
+  }
+  if (readOnly && item.kind === "memory") {
+    return (
+      <div className="approval-card approval-card--decided">
+        <p className="approval-card__title">
+          Memory suggestion · {MEMORY_SECTIONS[item.suggestion.section] ?? item.suggestion.section}
+        </p>
+        <p>
+          <strong>{item.suggestion.title}</strong>
+        </p>
+        <RichText text={item.suggestion.body} />
+      </div>
+    );
+  }
   switch (item.kind) {
     case "user":
       return (
@@ -258,7 +283,7 @@ function TimelineEntry({
         <div className="question-card">
           <p className="approval-card__title">Question</p>
           <RichText text={item.question} />
-          {!item.answered && item.options.length > 0 && (
+          {!readOnly && !item.answered && item.options.length > 0 && (
             <div className="llm-actions">
               {item.options.map((option) => (
                 <button key={option} type="button" className="llm-button llm-button--ghost" onClick={() => onAnswer(option)}>
@@ -289,6 +314,7 @@ export function ChatPanel({
   onDecide,
   onCancel,
   onResume,
+  readOnly = false,
 }: {
   session: AgentSession;
   timeline: TimelineState;
@@ -296,6 +322,8 @@ export function ChatPanel({
   onDecide: (approvalId: string, decision: "approve" | "deny", always: boolean, note?: string) => Promise<void>;
   onCancel: () => Promise<void>;
   onResume: () => Promise<void>;
+  /** A recorded run being replayed: no composer, and approvals, questions and memory cards have no actions. */
+  readOnly?: boolean;
 }) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -358,7 +386,7 @@ export function ChatPanel({
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
         }}
       >
-        {timeline.items.length === 0 && (
+        {timeline.items.length === 0 && !readOnly && (
           <div className="chat__empty">
             <p className="settings-page__subtitle">What should MPM work on?</p>
             <p className="auth-hint">
@@ -374,6 +402,7 @@ export function ChatPanel({
             item={item}
             onDecide={onDecide}
             onAnswer={(text) => void send(text)}
+            readOnly={readOnly}
           />
         ))}
         {active && (
@@ -382,6 +411,7 @@ export function ChatPanel({
           </p>
         )}
       </div>
+      {!readOnly && (
       <div className="composer">
         {(status === "error" || status === "interrupted" || status === "cancelled") && (
           <div className="composer__banner">
@@ -414,6 +444,7 @@ export function ChatPanel({
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }

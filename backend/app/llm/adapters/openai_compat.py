@@ -52,6 +52,12 @@ def carried_reasoning(text: str) -> str:
     return "…" + text[-MAX_CARRIED_REASONING_CHARS:]
 
 
+def _extra(call: dict[str, Any]) -> dict[str, Any] | None:
+    """A tool call's `extra_content` (Gemini 3: the thought signature), to be sent back unchanged."""
+    extra = call.get("extra_content")
+    return extra if isinstance(extra, dict) and extra else None
+
+
 def _message_to_wire(message: Message, carry_reasoning: bool = False) -> dict[str, Any]:
     if message.role == "tool":
         return {"role": "tool", "tool_call_id": message.tool_call_id or "", "content": message.content or ""}
@@ -64,6 +70,7 @@ def _message_to_wire(message: Message, carry_reasoning: bool = False) -> dict[st
                 "id": call.id,
                 "type": "function",
                 "function": {"name": call.name, "arguments": call.raw_arguments or json.dumps(call.arguments)},
+                **({"extra_content": call.extra} if call.extra else {}),
             }
             for call in message.tool_calls
         ]
@@ -135,14 +142,15 @@ async def complete(endpoint: Endpoint, model: str, request: ChatRequest) -> Chat
     if not choices:
         raise LlmError("invalid_response", "No choices in response.", provider=endpoint.provider_name)
     message = choices[0].get("message") or {}
-    tool_calls = [
-        parse_tool_arguments(
+    tool_calls = []
+    for call in message.get("tool_calls") or []:
+        parsed = parse_tool_arguments(
             call.get("id") or f"call_{uuid.uuid4().hex[:12]}",
             (call.get("function") or {}).get("name", ""),
             (call.get("function") or {}).get("arguments"),
         )
-        for call in message.get("tool_calls") or []
-    ]
+        parsed.extra = _extra(call)
+        tool_calls.append(parsed)
     content, reasoning = _finish(_content_text(message.get("content")), message.get("reasoning_content"))
     return ChatResult(
         content=content,
@@ -194,6 +202,7 @@ async def stream(endpoint: Endpoint, model: str, request: ChatRequest) -> AsyncI
                         index = int(call_delta.get("index") or 0)
                         slot = pending_calls.setdefault(index, {"id": "", "name": "", "arguments": ""})
                         slot["id"] = call_delta.get("id") or slot["id"]
+                        slot["extra"] = _extra(call_delta) or slot.get("extra")
                         function = call_delta.get("function") or {}
                         slot["name"] = function.get("name") or slot["name"]
                         arguments = function.get("arguments")
@@ -207,6 +216,7 @@ async def stream(endpoint: Endpoint, model: str, request: ChatRequest) -> AsyncI
     for index in sorted(pending_calls):
         slot = pending_calls[index]
         call = parse_tool_arguments(slot["id"] or f"call_{uuid.uuid4().hex[:12]}", slot["name"], slot["arguments"])
+        call.extra = slot.get("extra")
         tool_calls.append(call)
         yield StreamEvent(kind="tool_call", tool_call=call)
 
