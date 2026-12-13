@@ -237,10 +237,10 @@ The [architecture guide](ARCHITECTURE.md) covers the data model, permissions, th
 | **LLM gateway** | httpx adapters (OpenAI-compatible and Anthropic), streaming, retries, fallback chains, usage and cost |
 | **Sandbox** | Docker Engine API through a purpose-built gate; image with Python, uv, pytest, Node, Go and ripgrep |
 | **Git** | Worktrees per session, checkpoints, `git` driven from the worker |
-| **Web** | Next.js 14 (App Router), React 18, TypeScript, Server-Sent Events |
+| **Web** | Next.js 16 (App Router), React 19, TypeScript, Server-Sent Events |
 | **Integrations** | GitHub REST (fine-grained PAT), Jira Cloud and Data Center |
 | **Security** | Fernet-encrypted secrets, HTTP-only session cookie, bearer API tokens |
-| **CI** | GitHub Actions: lint and tests, scripted agent evals, frontend build, and a compose smoke test |
+| **CI** | GitHub Actions: lint and tests, scripted agent evals, frontend build, and a compose smoke test. Scans for leaked secrets and vulnerable dependencies. Tagged versions publish images for amd64 and arm64 |
 
 ---
 
@@ -266,6 +266,23 @@ Open **http://localhost:3000**, then:
 
 > [!IMPORTANT]
 > Before `make up`, set `MPM_HOST_PROJECTS_DIR` in `.env` to the folder that holds your repositories. It must be an **absolute path**, because sandbox containers mount it at the same path. Inside MPM it appears as `/projects`. On Linux it must be writable by UID 1000.
+
+<details>
+<summary><b>Installing a released version without building</b></summary>
+
+<br />
+
+Each release from 0.2.0 on has ready-made images for amd64 and arm64. Get the files of that version, then use `make install` in place of `make up`:
+
+```bash
+git clone --branch v0.2.0 https://github.com/kaustubh-karnik/syrus-2026.git mpm && cd mpm
+make env
+make install   # downloads the images, then starts MPM
+```
+
+It needs Docker Compose 2.24 or newer. Without `make`, run `docker compose -f docker-compose.yml -f compose.release.yml up -d`, and pass both files whenever you run `up` again. See the [releases](https://github.com/kaustubh-karnik/syrus-2026/releases) for what is available.
+
+</details>
 
 <details>
 <summary><b>What's running</b></summary>

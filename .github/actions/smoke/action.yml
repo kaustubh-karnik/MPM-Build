@@ -1,0 +1,113 @@
+name: Check a running MPM
+description: >
+  Walks through first-run setup on a freshly started stack and runs the checks in backend/tests/smoke against it.
+  CI uses it on images built from source; the release workflow uses it on the published ones.
+
+runs:
+  using: composite
+  steps:
+    - name: Ready through the web proxy
+      shell: bash
+      run: |
+        curl -fsS http://127.0.0.1:3000/readyz
+        curl -fsS http://127.0.0.1:3000/api/auth/status | grep -q '"setupRequired":true'
+    - name: First-run setup, login cookie and authenticated call
+      shell: bash
+      run: |
+        setup() {
+          curl -sS -o /dev/null -w '%{http_code}' -c cj.txt -H 'Content-Type: application/json' \
+            -d "{\"email\":\"ci@example.com\",\"password\":\"ci-password-123\",\"setupToken\":\"$1\"}" \
+            http://127.0.0.1:3000/api/auth/setup
+        }
+        test "$(setup wrong)" = 403
+        test "$(setup "$(sed -n 's/^MPM_SETUP_TOKEN=//p' .env)")" = 201
+        curl -fsS -b cj.txt http://127.0.0.1:3000/api/system/status | tee status.json
+        grep -q '"backend":"postgresql+psycopg"' status.json
+    - name: Sign-in limits can't be dodged with a made-up X-Forwarded-For
+      shell: bash
+      run: |
+        for i in $(seq 1 11); do
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 203.0.113.$i" \
+            -H 'Content-Type: application/json' -d '{"email":"ci@example.com","password":"wrong-password"}' \
+            http://127.0.0.1:3000/api/auth/login)
+        done
+        test "$code" = 429
+    - name: Worker heartbeat reaches the API
+      shell: bash
+      run: |
+        for i in $(seq 1 20); do
+          if curl -fsS -b cj.txt http://127.0.0.1:3000/api/system/status | grep -q '"worker":{"ok":true'; then
+            echo "worker ok"; exit 0
+          fi
+          sleep 3
+        done
+        echo "worker heartbeat not seen"; exit 1
+    - name: Agent sandbox sees only its own worktree (and a read-only git dir)
+      shell: bash
+      run: |
+        mkdir -p projects/demo projects/other
+        git -C projects/demo init -q -b main
+        echo "hi" > projects/demo/README.md
+        git -C projects/demo add -A
+        git -C projects/demo -c user.name=ci -c user.email=ci@example.test commit -qm init
+        echo "secret" > projects/other/private.txt
+        chmod -R a+rwX projects
+        docker compose exec -T worker python - <<'PY'
+        import asyncio
+        from pathlib import Path
+        from app.agent import gitops
+        from app.agent.sandbox import resolve_driver, sandbox_for
+
+        async def main():
+            assert await resolve_driver() == "docker", "worker can't reach Docker through the proxy"
+            repo, wt = Path("/projects/demo"), Path("/workspaces/worktrees/ci-smoke-session")
+            gitops.create_worktree(repo, wt, "mpm/ci-smoke", "main")
+            other = Path("/workspaces/worktrees/other-session")
+            other.mkdir(parents=True, exist_ok=True)
+            (other / "x.txt").write_text("x")
+            box = await sandbox_for("ci-smoke-session", {}, worktree=wt, repo_path=repo)
+
+            async def run(command, **kw):
+                result = await box.exec(command, cwd=wt, timeout=kw.get("timeout", 120))
+                print(f"$ {command}", result.output, sep="\n")
+                return result
+
+            result = await run("id -u && cat README.md && touch made-in-sandbox && env | cut -d= -f1 | grep -c -i token || true")
+            lines = result.output.split()
+            assert result.exit_code == 0 and lines[0] == "1000" and "hi" in lines and lines[-1] == "0", lines
+            assert (wt / "made-in-sandbox").exists(), "worktree is not shared with the worker"
+            status = await run("git status --porcelain && git log -1 --format=%s")
+            assert status.exit_code == 0 and "made-in-sandbox" in status.output and "init" in status.output, status
+            for probe in (
+                "test -e /projects/other/private.txt",       # the user's other repos
+                "test -e /projects/demo/README.md",          # the user's own checkout
+                "test -e /workspaces/worktrees/other-session",  # other sessions
+                "test -e /workspaces/repos",
+                "touch /projects/demo/.git/hooks/evil",      # git dir is read-only
+                "touch /projects/demo/.git/worktrees/ci-smoke-session/commondir",
+            ):
+                leak = await run(f"{probe} 2>/dev/null && echo LEAK || echo ok")
+                assert leak.output.strip() == "ok", f"sandbox isolation broken: {probe}"
+            failed = await run("echo out; exit 7", timeout=60)
+            assert failed.exit_code == 7 and "out" in failed.output, failed
+            slow = await run("(sleep 301 &); sleep 302", timeout=3)
+            assert slow.timed_out, slow
+            left = await run("ps -eo args | grep -c '^sleep 30[12]' || true", timeout=60)
+            assert left.output.strip() == "0", f"timeout left processes behind: {left.output!r}"
+            await box.stop()
+            gitops.remove_worktree(repo, wt, delete_branch="mpm/ci-smoke")
+
+        asyncio.run(main())
+        PY
+    - name: The worker can't get more out of Docker than sandboxes
+      shell: bash
+      run: docker compose exec -T worker python - < backend/tests/smoke/gate_smoke.py
+    - name: Package installs work in a restricted sandbox, and nothing else gets out
+      shell: bash
+      run: docker compose exec -T worker python - < backend/tests/smoke/egress_smoke.py
+    - name: Project services work, survive a sandbox restart, and stay private to their session
+      shell: bash
+      run: docker compose exec -T worker python - < backend/tests/smoke/services_smoke.py
+    - name: The gate catches undeclared dependencies and proves the fix in a clean environment
+      shell: bash
+      run: docker compose exec -T worker python - < backend/tests/smoke/verification_smoke.py

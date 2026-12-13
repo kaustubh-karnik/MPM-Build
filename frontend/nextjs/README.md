@@ -1,6 +1,6 @@
 # MPM web
 
-The Next.js 14 UI for MPM: login and first-run setup, projects, the agent workspace (chat, changes, files, terminal, tests), tasks, pull requests, and settings for models and integrations.
+The Next.js 16 UI for MPM: login and first-run setup, projects, the agent workspace (chat, changes, files, terminal, tests), tasks, pull requests, and settings for models and integrations.
 
 The browser only talks to this server. It proxies `/api/*`, `/healthz` and `/readyz` to the backend (see `next.config.mjs`), which keeps the login cookie first-party.
 
@@ -25,7 +25,7 @@ make run-frontend     # this app on :3000
 ## Checks
 
 ```bash
-npx tsc --noEmit && npm run lint && npm run build
+npm run typecheck && npm run lint && npm run build
 ```
 
 See the repository [README](../../README.md) and [ARCHITECTURE.md](../../ARCHITECTURE.md) for the whole system.

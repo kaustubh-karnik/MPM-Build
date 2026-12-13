@@ -1,0 +1,6 @@
+# Also needed to run the checks. After editing, run `make lock`.
+-r requirements.in
+-c requirements.txt
+pytest>=8
+ruff>=0.6
+uv>=0.13

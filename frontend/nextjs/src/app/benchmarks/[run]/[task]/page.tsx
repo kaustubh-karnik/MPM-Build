@@ -11,12 +11,14 @@ export function generateStaticParams() {
   return loadSnapshots().flatMap(({ snapshot }) => snapshot.tasks.map((task) => ({ run: snapshot.id, task: task.id })));
 }
 
-export function generateMetadata({ params }: { params: { run: string; task: string } }) {
+export async function generateMetadata(props: { params: Promise<{ run: string; task: string }> }) {
+  const params = await props.params;
   const task = loadSnapshot(params.run)?.snapshot.tasks.find((t) => t.id === params.task);
   return { title: task ? `${task.title} · Replay · MPM Build` : "Replay · MPM Build" };
 }
 
-export default function BenchmarkTaskPage({ params }: { params: { run: string; task: string } }) {
+export default async function BenchmarkTaskPage(props: { params: Promise<{ run: string; task: string }> }) {
+  const params = await props.params;
   const loaded = loadSnapshot(params.run);
   const index = loaded?.snapshot.tasks.findIndex((t) => t.id === params.task) ?? -1;
   if (!loaded || index < 0) notFound();

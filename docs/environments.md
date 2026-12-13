@@ -48,7 +48,7 @@ How it works: the sandbox has no network card. A small relay next to it passes c
 
 ## Your own sandbox image
 
-The default image has Python, Node 20 and Go. For anything else, set **Sandbox image** to an image with your toolchain. MPM downloads it if this machine doesn't have it.
+The default image has Python, Node 22 and Go. For anything else, set **Sandbox image** to an image with your toolchain. MPM downloads it if this machine doesn't have it.
 
 The image needs `bash`, `git` and `setsid` (in the `util-linux` package), and must work as user ID 1000. MPM checks this and tells you what is missing. Its `ENTRYPOINT` is ignored.
 

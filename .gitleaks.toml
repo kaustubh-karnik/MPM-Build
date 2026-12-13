@@ -1,0 +1,11 @@
+# Secret scanning (.github/workflows/security.yml). It reads the whole history, so a secret that was committed
+# and then removed still fails: revoke it, then rewrite the history.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Made-up keys in tests"
+condition = "AND"
+regexTarget = "line"
+paths = ['^backend/tests/']
+regexes = ['sk-test-1234567890', 'q8Zr41LmPx0v']

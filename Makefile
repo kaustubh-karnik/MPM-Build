@@ -1,4 +1,4 @@
-.PHONY: help sandbox-image up down logs ps build env test test-backend eval lint lint-backend lint-frontend install-backend install-backend-global install-backend-venv install-frontend install-all run-backend run-frontend run-all benchmark-list benchmark-export
+.PHONY: help install lock sandbox-image up down logs ps build env test test-backend eval lint lint-backend lint-frontend install-backend install-backend-global install-backend-venv install-frontend install-all run-backend run-frontend run-all benchmark-list benchmark-export
 
 ifeq ($(OS),Windows_NT)
 BACKEND_VENV_PYTHON := backend/.venv/Scripts/python.exe
@@ -11,7 +11,8 @@ endif
 help:
 	@echo "Docker (recommended):"
 	@echo "  make env                    Create .env from .env.example with generated secrets"
-	@echo "  make up                     Build and start MPM (http://localhost:3000)"
+	@echo "  make install                Download a released version and start it (http://localhost:3000)"
+	@echo "  make up                     Build and start MPM from this folder instead"
 	@echo "  make sandbox-image          Build the image agent sandboxes run in (make up does this)"
 	@echo "  make down / logs / ps       Stop / follow logs / list services"
 	@echo ""
@@ -24,6 +25,7 @@ help:
 	@echo "  make test                   Backend tests"
 	@echo "  make lint                   Backend (ruff) + frontend (tsc, eslint)"
 	@echo "  make eval                   Agent evals with the scripted model, checked against evals/baseline.json"
+	@echo "  make lock [UPGRADE=1]       Write exact Python versions to backend/requirements*.txt (after editing the .in files)"
 	@echo "  make eval MODEL=openai:gpt-5.5 KEY=OPENAI_API_KEY RUNS=3   ... with a real model (KEY names an env var)"
 	@echo ""
 	@echo "Local development without Docker:"
@@ -59,9 +61,19 @@ build:
 sandbox-image:
 	docker compose --profile build build sandbox-image
 
+WEB_PORT = $(shell sed -n 's/^MPM_WEB_PORT=//p' .env)
+
+# The published images (compose.release.yml). The sandbox image isn't a running service, so it is pulled by name.
+RELEASE = docker compose -f docker-compose.yml -f compose.release.yml
+
+install:
+	$(RELEASE) --profile build pull sandbox-image
+	$(RELEASE) up -d --remove-orphans
+	@echo "MPM is starting: http://localhost:$(or $(WEB_PORT),3000)"
+
 up: sandbox-image
 	docker compose up -d --build --remove-orphans
-	@echo "MPM is starting: http://localhost:3000"
+	@echo "MPM is starting: http://localhost:$(or $(WEB_PORT),3000)"
 
 down:
 	docker compose down
@@ -92,6 +104,13 @@ env:
 # ---------------------------------------------------------------- Checks
 test: test-backend
 
+LOCK_PYTHON ?= $(BACKEND_VENV_PYTHON)
+LOCK = $(LOCK_PYTHON) -m uv pip compile --quiet --universal --python-version 3.12 --generate-hashes --custom-compile-command "make lock" $(if $(UPGRADE),--upgrade)
+
+lock:
+	$(LOCK) backend/requirements.in -o backend/requirements.txt
+	$(LOCK) backend/requirements-dev.in -o backend/requirements-dev.txt
+
 lint: lint-backend lint-frontend
 
 MODEL ?= scripted
@@ -119,7 +138,7 @@ lint-backend:
 endif
 
 lint-frontend:
-	cd frontend/nextjs && npx tsc --noEmit && npm run lint
+	cd frontend/nextjs && npm run typecheck && npm run lint
 
 ifeq ($(OS),Windows_NT)
 run-backend:

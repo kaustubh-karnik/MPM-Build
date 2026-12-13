@@ -1,0 +1,14 @@
+# What MPM needs. After editing, run `make lock`, which writes exact versions and hashes to requirements.txt.
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30
+pydantic>=2.7,<3
+pydantic-settings>=2.6.1
+python-dotenv>=1.0.0
+sqlalchemy>=2.0.30,<3
+alembic>=1.13
+psycopg[binary]>=3.2
+argon2-cffi>=23.1
+cryptography>=42
+redis>=5.0
+arq>=0.26
+httpx>=0.27

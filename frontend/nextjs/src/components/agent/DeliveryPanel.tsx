@@ -407,7 +407,7 @@ function ReviewFeedback({
       })
       .catch((err) => setError(errorText(err)));
   };
-  useEffect(load, [session.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(load, [session.id]);
 
   async function address() {
     setBusy(true);

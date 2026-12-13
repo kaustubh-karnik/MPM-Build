@@ -356,6 +356,7 @@ def test_local_sandbox_cancel_right_at_start_returns_quickly(tmp_path):
 def test_docker_check_falls_back_instead_of_crashing_without_unix_sockets(monkeypatch):
     """Windows Python has no AF_UNIX: the check must say 'no Docker' (local driver), not raise."""
     import asyncio
+    from types import SimpleNamespace
 
     from app.agent import sandbox
     from app.core.settings import reset_mpm_settings_cache
@@ -364,7 +365,9 @@ def test_docker_check_falls_back_instead_of_crashing_without_unix_sockets(monkey
     monkeypatch.delenv("MPM_DOCKER_HOST", raising=False)
     monkeypatch.delenv("MPM_SANDBOX_DRIVER", raising=False)
     reset_mpm_settings_cache()
-    monkeypatch.delattr(sandbox.socket, "AF_UNIX", raising=False)
+    # A copy without it: asyncio needs the real one on Linux.
+    without = {name: value for name, value in vars(sandbox.socket).items() if name != "AF_UNIX"}
+    monkeypatch.setattr(sandbox, "socket", SimpleNamespace(**without))
     assert asyncio.run(sandbox.docker_available()) is False
     assert asyncio.run(sandbox.resolve_driver()) == "local"
     reset_mpm_settings_cache()

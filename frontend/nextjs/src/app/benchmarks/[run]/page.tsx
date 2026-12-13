@@ -12,14 +12,16 @@ export function generateStaticParams() {
   return loadSnapshots().map(({ snapshot }) => ({ run: snapshot.id }));
 }
 
-export function generateMetadata({ params }: { params: { run: string } }) {
+export async function generateMetadata(props: { params: Promise<{ run: string }> }) {
+  const params = await props.params;
   const loaded = loadSnapshot(params.run);
   return { title: loaded ? `${loaded.snapshot.name} · Benchmarks · MPM Build` : "Benchmarks · MPM Build" };
 }
 
 const VERDICT_ORDER: (GateVerdict | "none")[] = ["passed", "failed", "infra", "unverified", "no_changes", "none"];
 
-export default function BenchmarkRunPage({ params }: { params: { run: string } }) {
+export default async function BenchmarkRunPage(props: { params: Promise<{ run: string }> }) {
+  const params = await props.params;
   const loaded = loadSnapshot(params.run);
   if (!loaded) notFound();
   const { snapshot, verified, file } = loaded;

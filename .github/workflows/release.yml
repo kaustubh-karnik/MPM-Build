@@ -1,0 +1,195 @@
+name: Release
+
+# Pushing a tag such as v0.2.0 builds the images, checks them on both processor types and prepares a draft
+# release. Nothing gets the version's name until those checks pass. Steps for maintainers: docs/releasing.md.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  # While they are being checked, images carry this name instead of a version.
+  CANDIDATE: candidate-${{ github.run_id }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      registry: ${{ steps.names.outputs.registry }}
+      version: ${{ steps.names.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tag is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: Versions and changelog agree with the tag
+        run: python3 scripts/release_notes.py "$GITHUB_REF_NAME"
+      - id: names
+        run: |
+          echo "registry=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: [check, ci]
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        image: [api, web, sandbox]
+        platform:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/${{ matrix.image }}.Dockerfile
+          platforms: linux/${{ matrix.platform.arch }}
+          # No cache: a release should contain today's security fixes of the base system.
+          no-cache: true
+          pull: true
+          provenance: mode=max
+          sbom: true
+          labels: |
+            org.opencontainers.image.title=mpm-${{ matrix.image }}
+            org.opencontainers.image.version=${{ needs.check.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=Apache-2.0
+          outputs: type=image,name=${{ needs.check.outputs.registry }}/mpm-${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+      - name: Keep the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: mkdir digests && touch "digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.image }}-${{ matrix.platform.arch }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  candidate:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    strategy:
+      matrix:
+        image: [api, web, sandbox]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: digests
+          pattern: digest-${{ matrix.image }}-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Join both processor types under one name
+        working-directory: digests
+        env:
+          IMAGE: ${{ needs.check.outputs.registry }}/mpm-${{ matrix.image }}
+        run: |
+          test "$(find . -type f | wc -l)" = 2
+          # shellcheck disable=SC2046 # one argument per digest
+          docker buildx imagetools create -t "$IMAGE:$CANDIDATE" $(printf "$IMAGE@sha256:%s " *)
+
+  smoke:
+    name: Check the images (${{ matrix.runner }})
+    needs: [check, candidate]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    env:
+      COMPOSE_FILE: docker-compose.yml:compose.release.yml
+      MPM_IMAGE_REGISTRY: ${{ needs.check.outputs.registry }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install as a user would
+        run: |
+          echo "MPM_VERSION=$CANDIDATE" >> "$GITHUB_ENV"
+          export MPM_VERSION="$CANDIDATE"
+          python3 scripts/make_env.py
+          docker compose --profile build pull sandbox-image
+          docker compose up -d --wait --wait-timeout 300
+      - uses: ./.github/actions/smoke
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail=200
+
+  publish:
+    needs: [check, smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # the draft release
+      packages: write
+    env:
+      REGISTRY: ${{ needs.check.outputs.registry }}
+      VERSION: ${{ needs.check.outputs.version }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Name the checked images after the version
+        run: |
+          for image in api web sandbox; do
+            tags=(-t "$REGISTRY/mpm-$image:$VERSION")
+            # A pre-release such as 0.3.0-rc.1 doesn't become `latest`.
+            if [[ "$VERSION" != *-* ]]; then tags+=(-t "$REGISTRY/mpm-$image:latest"); fi
+            docker buildx imagetools create "${tags[@]}" "$REGISTRY/mpm-$image:$CANDIDATE"
+          done
+      - name: Draft the release
+        run: |
+          python3 scripts/release_notes.py "$GITHUB_REF_NAME" > notes.md
+          flags=(--draft --verify-tag --title "MPM $VERSION" --notes-file notes.md)
+          if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}"

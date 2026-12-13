@@ -8,7 +8,7 @@ Thanks for helping. Bug reports, fixes, documentation and new provider presets a
 
 ## Set up
 
-You need Python 3.12, Node 20 and git. Docker is needed only to run the whole stack and the checks that use it.
+You need Python 3.12, Node 24 and git. Docker is needed only to run the whole stack and the checks that use it.
 
 ```bash
 make install-backend-venv     # backend/.venv with the development tools
@@ -40,6 +40,8 @@ Good changes here usually have these things in common:
 - **Errors that tell people what to do.** "Set MPM_SETUP_TOKEN in .env" is better than "forbidden".
 - **Documentation in the same pull request** when behaviour or settings change, including `.env.example` for a new `MPM_*` variable, and a line in [CHANGELOG.md](CHANGELOG.md).
 
+Python versions are locked. To add or change a dependency, edit `backend/requirements.in` (or `requirements-dev.in`), run `make lock`, and commit both files. `make lock UPGRADE=1` moves everything to its newest version.
+
 Some areas need extra care:
 
 | If you change | Keep in mind |
@@ -49,6 +51,8 @@ Some areas need extra care:
 | `db/models.py` | Add an Alembic migration in `backend/migrations/versions`. It has to work on Postgres and SQLite |
 | Prompts and tools | Run `make eval`, and say in the pull request whether you tried a real model |
 | The sandbox's mounts | Raise `SANDBOX_LAYOUT`, so existing sandboxes are replaced |
+
+Maintainers: [docs/releasing.md](docs/releasing.md) explains how a version is published.
 
 ## Code written with AI tools
 

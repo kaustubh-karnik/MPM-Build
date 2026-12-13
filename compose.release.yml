@@ -1,0 +1,41 @@
+# Runs MPM from the published images instead of building it. Use it on top of the main file:
+#
+#   docker compose -f docker-compose.yml -f compose.release.yml up -d        (or: make install)
+#
+# Needs Docker Compose 2.24 or newer. MPM_VERSION picks another release; keep it equal to the version of the
+# files in this folder, because the two are tested together.
+x-images:
+  api: &api ${MPM_IMAGE_REGISTRY:-ghcr.io/kaustubh-karnik}/mpm-api:${MPM_VERSION:-0.2.0}
+  sandbox: &sandbox ${MPM_SANDBOX_IMAGE:-${MPM_IMAGE_REGISTRY:-ghcr.io/kaustubh-karnik}/mpm-sandbox:${MPM_VERSION:-0.2.0}}
+
+services:
+  api:
+    image: *api
+    build: !reset null
+    pull_policy: missing
+    environment: &sandbox-images
+      MPM_SANDBOX_IMAGE: *sandbox
+      MPM_EGRESS_IMAGE: *api # the relay next to each restricted sandbox
+
+  worker:
+    image: *api
+    pull_policy: missing
+    environment: *sandbox-images
+
+  docker-gate:
+    image: *api
+    pull_policy: missing
+    environment:
+      MPM_EGRESS_IMAGE: *api
+
+  egress-proxy:
+    image: *api
+    pull_policy: missing
+
+  web:
+    image: ${MPM_IMAGE_REGISTRY:-ghcr.io/kaustubh-karnik}/mpm-web:${MPM_VERSION:-0.2.0}
+    build: !reset null
+
+  sandbox-image:
+    image: *sandbox
+    build: !reset null

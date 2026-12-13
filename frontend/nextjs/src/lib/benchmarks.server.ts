@@ -2,6 +2,8 @@
  * Reads benchmark snapshots from disk. Server only (Node fs and crypto): pages call it at build time,
  * so the snapshots are baked into the build and the pages need neither the API nor a login.
  *
+ * turbopackIgnore: without it the bundler copies the whole source tree into the production server.
+ *
  * Folder: BENCHMARKS_DIR, or `benchmarks/` next to package.json.
  */
 import { createHash } from "crypto";
@@ -13,7 +15,7 @@ import { LoadedSnapshot, Snapshot, canonicalJson } from "@/lib/benchmarks";
 const SCHEMA = "mpm-benchmark/1";
 
 function benchmarksDir(): string {
-  return process.env.BENCHMARKS_DIR || path.join(process.cwd(), "benchmarks");
+  return process.env.BENCHMARKS_DIR || path.join(/* turbopackIgnore: true */ process.cwd(), "benchmarks");
 }
 
 function verify(snapshot: Snapshot): boolean {
@@ -31,7 +33,7 @@ export function loadSnapshots(): LoadedSnapshot[] {
   const out: LoadedSnapshot[] = [];
   for (const file of files) {
     try {
-      const snapshot = JSON.parse(readFileSync(path.join(benchmarksDir(), file), "utf8")) as Snapshot;
+      const snapshot = JSON.parse(readFileSync(path.join(/* turbopackIgnore: true */ benchmarksDir(), file), "utf8")) as Snapshot;
       if (snapshot.schema !== SCHEMA || !snapshot.id || !Array.isArray(snapshot.tasks)) continue;
       out.push({ snapshot, file, verified: verify(snapshot) });
     } catch {

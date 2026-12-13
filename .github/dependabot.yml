@@ -1,0 +1,32 @@
+version: 2
+updates:
+  # Small updates arrive as one pull request a week per group; major versions arrive one by one.
+  - package-ecosystem: uv
+    directory: /backend
+    schedule: { interval: weekly }
+    groups:
+      python: { update-types: [minor, patch] }
+
+  - package-ecosystem: npm
+    directory: /frontend/nextjs
+    schedule: { interval: weekly }
+    groups:
+      web: { update-types: [minor, patch] }
+
+  - package-ecosystem: github-actions
+    directories: [/, /.github/actions/smoke]
+    schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ["*"] }
+
+  - package-ecosystem: docker
+    directory: /docker
+    schedule: { interval: weekly }
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: { interval: weekly }
+    ignore:
+      # A new major version of Postgres can't read the old one's files: it needs a dump and a restore.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]

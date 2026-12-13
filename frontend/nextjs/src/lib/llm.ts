@@ -4,6 +4,8 @@ export function redirectToLogin(): void {
   if (pathname.startsWith("/login") || pathname.startsWith("/setup")) {
     return;
   }
+  // A full page load on purpose: it drops everything the signed-out page still holds in memory.
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
   window.location.href = `/login?next=${encodeURIComponent(pathname + search)}`;
 }
 
