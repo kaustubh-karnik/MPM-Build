@@ -643,7 +643,7 @@ class Agent:
         except SandboxEnvironmentError as exc:
             result = ToolResult(f"{name} didn't run: {exc}", ok=False, summary=str(exc).splitlines()[0][:160])
         except (httpx.HTTPError, DockerError) as exc:
-            # The sandbox connection failed mid-tool (Docker restarted, the socket proxy dropped the connection):
+            # The sandbox connection failed mid-tool (Docker restarted, the gate dropped the connection):
             # the agent gets a failed tool call it can react to, instead of the whole session ending in an error.
             result = ToolResult(
                 f"{name} failed: the sandbox connection broke ({type(exc).__name__}: {exc}). "

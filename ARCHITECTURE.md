@@ -15,7 +15,7 @@ browser ──► web (Next.js :3000) ──/api/*──► api (FastAPI :8000) 
                                                ▼                      │
                                         worker (arq) ── agent loop ───┘
                                                │
-                         socket-proxy ◄────────┤ (containers + exec only)
+                          docker-gate ◄────────┤ (only what sandboxes need)
                                │               └──► LLM providers, GitHub, Jira (HTTPS)
                                ▼
                     sandbox container per session
@@ -28,7 +28,7 @@ browser ──► web (Next.js :3000) ──/api/*──► api (FastAPI :8000) 
 | `api` | FastAPI. REST and SSE endpoints; runs Alembic migrations on start. Listens on localhost only by default. |
 | `worker` | arq worker that runs agent sessions (`run_agent_session`) and, next to them, writes a heartbeat, requeues lost jobs and runs the sandbox janitor. |
 | `postgres`, `redis` | State, and the job queue. Without Redis (local dev), runs happen as asyncio tasks inside the API. |
-| `socket-proxy` | Restricted Docker API (containers and exec only). The api and worker start sandboxes through it; the sandbox can't reach it. |
+| `docker-gate` | The only service with the Docker socket (`app/dockergate`). The api and worker start sandboxes through it; the sandbox can't reach it. |
 | `sandbox-image` (build profile) | Builds `mpm-sandbox:latest`: Python, uv, pytest, Node, Go, ripgrep; non-root user. |
 | `ollama`, `caddy` (profiles) | Local models; HTTPS for a cloud VM. |
 
@@ -45,6 +45,7 @@ Local development without Docker: SQLite in `./.mpm-data`, no Redis, and command
 | `llm/` | The gateway: provider presets, adapters (`openai_compat`, `anthropic`), role chains with fallback, retries, usage and cost, probes, URL safety checks (`net.py`). |
 | `agent/` | The agent: loop, tools, prompts, context management, memory, sandbox, git, sessions, permissions, tasks, verification, delivery. |
 | `integrations/` | GitHub and Jira REST clients, and where their config and tokens are stored. |
+| `dockergate/` | The Docker gate: `policy.py` (what is allowed, rebuilt field by field) and `main.py` (forwards it). Runs as its own service. |
 | `retrieval/` | Repository profiling (languages, frameworks, test runners) and the symbol graph behind `find_relevant_files`. |
 | `api/` | HTTP routers: `auth`, `health`, `llm`, `projects`, `sessions`, `integrations`, `delivery`. |
 
@@ -120,6 +121,7 @@ Local development without Docker: SQLite in `./.mpm-data`, no Redis, and command
 - **Login.** Login is always required; the first visit creates the admin account, with the setup code from the install (`MPM_SETUP_TOKEN`). Failed sign-ins are counted in Redis: 10 per address and account, 50 per account, in 15 minutes (`auth/limits.py`). An address comes from `X-Forwarded-For` only if one of our own proxies sent it (`auth/client_address.py`). Admin-only actions: projects, integrations, providers.
 - **Secrets.** Stored encrypted with `MPM_MASTER_KEY` (generated into the data volume if unset), never returned by the API (only hints), never put in the sandbox environment or the prompt.
 - **Sandbox isolation.** A sandbox sees only its own worktree and the repo's git metadata (read-only). Git that writes runs in the worker, hardened against planted hooks and config.
+- **Docker.** Whoever controls the Docker API controls the machine, so only `docker-gate` has the socket. It knows the requests MPM makes and refuses all others. Each request is rebuilt from checked values, never passed through. It refuses privileged mode, extra capabilities, host namespaces and networks, commands as root, and mounts other than one worktree and one read-only git folder. Containers are looked up first and then addressed by full id, and only those labelled as this install's sandboxes are visible. Two installs on one machine need different `COMPOSE_PROJECT_NAME`s, which also separates their volumes and networks. One limit: Docker follows symlinks in the projects folder when a container starts. The gate refuses paths with a symlink on create and again just before start, which leaves a window of milliseconds; a container that won that race would get a read-only view as an ordinary user without capabilities.
 - **Git credentials.** The GitHub token reaches git through per-process environment config scoped to the connected host: not argv, not the remote URL, not a file. Pushes are never forced.
 - **Text from outside.** Ticket and issue text is marked as written by other people. Memory suggestions are screened for secrets and instruction-like text, and are only saved after approval.
 

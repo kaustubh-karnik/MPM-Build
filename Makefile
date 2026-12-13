@@ -60,7 +60,7 @@ sandbox-image:
 	docker compose --profile build build sandbox-image
 
 up: sandbox-image
-	docker compose up -d --build
+	docker compose up -d --build --remove-orphans
 	@echo "MPM is starting: http://localhost:3000"
 
 down:

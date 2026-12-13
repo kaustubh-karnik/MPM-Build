@@ -165,6 +165,8 @@ jobs:
 
           asyncio.run(main())
           PY
+      - name: The worker can't get more out of Docker than sandboxes
+        run: docker compose exec -T worker python - < backend/tests/smoke/gate_smoke.py
       - name: Project services work, survive a sandbox restart, and stay private to their session
         run: docker compose exec -T worker python - < backend/tests/smoke/services_smoke.py
       - name: The gate catches undeclared dependencies and proves the fix in a clean environment

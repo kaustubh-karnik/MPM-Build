@@ -14,6 +14,8 @@ from app.agent import services as svc
 from app.agent import verify
 from app.agent.projects import ProjectError, clean_settings
 from app.agent.prompts import environment_summary
+from app.dockergate.main import create_app
+from app.dockergate.policy import GateConfig
 
 POSTGRES = svc.clean_services([{"image": "postgres:16-alpine"}])
 DEFAULT_IMAGE = "mpm-sandbox:latest"
@@ -28,7 +30,7 @@ class FakeDocker:
         self.healthy_after, self.health_checks, self.dies = 1, 0, False
         self.pull_error: str | None = None
         self.preflight = "home:/home/vscode\npath:/usr/local/go/bin:/usr/bin\n"
-        self.execs: dict[str, tuple[int, bytes]] = {}
+        self.execs: dict[str, tuple[str, int, bytes]] = {}
         self.exec_bodies: list[dict] = []
 
     def find(self, ref: str) -> dict | None:
@@ -53,21 +55,21 @@ class FakeDocker:
             if body["Image"] not in self.images:
                 return httpx.Response(404, json={"message": "No such image"})
             self.next_id += 1
-            c = {"Id": f"id{self.next_id}", "Name": request.url.params["name"], "Config": body, "HostConfig": body["HostConfig"],
+            c = {"Id": f"{self.next_id:064x}", "Name": request.url.params["name"], "Config": body, "HostConfig": body["HostConfig"],
                  "Image": f"sha256:{body['Image']}", "State": {"Running": False}}  # fmt: skip
             self.containers[c["Id"]] = c
             self.calls.append(f"create {c['Name']}")
             return httpx.Response(201, json={"Id": c["Id"]})
         if path == "/containers/json":
-            wanted = [label.split("=", 1) for label in json.loads(request.url.params["filters"])["label"]]
+            wanted = [label.split("=", 1) for label in json.loads(request.url.params["filters"])["label"] if "=" in label]
             found = [c for c in self.containers.values() if all(c["Config"]["Labels"].get(k) == v for k, v in wanted)]
-            return httpx.Response(200, json=[{"Id": c["Id"]} for c in found])
+            return httpx.Response(200, json=[{"Id": c["Id"], "Labels": c["Config"]["Labels"]} for c in found])
         if path.startswith("/exec/"):
             exec_id = path.split("/")[2]
-            code, output = self.execs[exec_id]
+            container_id, code, output = self.execs[exec_id]
             if path.endswith("/start"):
                 return httpx.Response(200, content=b"\x01\0\0\0" + len(output).to_bytes(4, "big") + output)
-            return httpx.Response(200, json={"Running": False, "ExitCode": code})
+            return httpx.Response(200, json={"Running": False, "ExitCode": code, "ContainerID": container_id})
         _, _, ref, *action = path.split("/")
         c = self.find(ref)
         if c is None:
@@ -93,17 +95,21 @@ class FakeDocker:
                 code = 0 if self.health_checks >= self.healthy_after else 1
             elif "command -v" in text:
                 output = self.preflight.encode()
-            exec_id = f"e{len(self.exec_bodies)}"
-            self.execs[exec_id] = (code, output)
+            exec_id = f"{len(self.exec_bodies):064x}"
+            self.execs[exec_id] = (c["Id"], code, output)
             return httpx.Response(201, json={"Id": exec_id})
         return httpx.Response(500, json={"message": f"unexpected {method} {path}"})
 
 
-@pytest.fixture
-def docker(monkeypatch):
+@pytest.fixture(params=["directly", "through the gate"])
+def docker(monkeypatch, request):
     monkeypatch.setattr(sb, "SERVICE_POLL_SECONDS", 0)
     fake = FakeDocker({DEFAULT_IMAGE, "postgres:16-alpine"})
-    sb.set_docker_transport_override(httpx.MockTransport(fake))
+    transport = httpx.MockTransport(fake)
+    if request.param == "through the gate":  # it must allow everything MPM really does
+        config = GateConfig(install="mpm", workspaces_volume="mpm_workspaces", sandbox_network="bridge")
+        transport = httpx.ASGITransport(create_app(config, transport))
+    sb.set_docker_transport_override(transport)
     yield fake
     sb.set_docker_transport_override(None)
 

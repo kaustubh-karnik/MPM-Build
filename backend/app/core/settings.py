@@ -80,7 +80,7 @@ class MpmSettings(BaseSettings):
     # Allow "local" even when other people can reach this MPM.
     allow_unsandboxed: bool = False
     sandbox_image: str = "mpm-sandbox:latest"
-    # Docker Engine API, e.g. tcp://socket-proxy:2375 or unix:///var/run/docker.sock.
+    # Docker Engine API, e.g. tcp://docker-gate:2375 or unix:///var/run/docker.sock.
     docker_host: str | None = None
     # Docker volume holding workspaces_dir, and the host folder behind projects_dir, so
     # sandbox containers can mount the same files at the same paths.

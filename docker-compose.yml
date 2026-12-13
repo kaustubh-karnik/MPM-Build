@@ -5,7 +5,7 @@
 #   open http://localhost:3000
 #
 # The agent runs each session's commands in its own sandbox container (image built by
-# `make sandbox-image`), created through a restricted Docker socket proxy.
+# `make sandbox-image`), created through the Docker gate (docker-gate below).
 #
 # Optional profiles:
 #   --profile ollama   local LLMs in a container (http://ollama:11434 from MPM)
@@ -13,10 +13,9 @@
 name: mpm
 
 x-backend: &backend
-  build:
-    context: .
-    dockerfile: docker/api.Dockerfile
+  # Built by the api service only: several services building one tag at once fail on a first install.
   image: mpm-api:local
+  pull_policy: never
   restart: unless-stopped
   # Bootstrap settings (MPM_*). The file is optional; integrations are set in the UI.
   env_file:
@@ -32,12 +31,12 @@ x-backend: &backend
     # Our own proxies: the only senders whose X-Forwarded-For is believed (sign-in limits).
     MPM_TRUSTED_PROXIES: ${MPM_TRUSTED_PROXIES:-web,caddy}
     MPM_WORKSPACES_DIR: /workspaces
-    # Agent sandboxes: one container per session via the socket proxy below.
+    # Agent sandboxes: one container per session via the Docker gate below.
     MPM_SANDBOX_DRIVER: ${MPM_SANDBOX_DRIVER:-docker}
     MPM_SANDBOX_IMAGE: ${MPM_SANDBOX_IMAGE:-mpm-sandbox:latest}
-    MPM_DOCKER_HOST: tcp://socket-proxy:2375
-    MPM_SANDBOX_WORKSPACES_VOLUME: mpm_workspaces
-    MPM_SANDBOX_NETWORK: mpm_sandboxes
+    MPM_DOCKER_HOST: tcp://docker-gate:2375
+    MPM_SANDBOX_WORKSPACES_VOLUME: ${COMPOSE_PROJECT_NAME}_workspaces
+    MPM_SANDBOX_NETWORK: ${COMPOSE_PROJECT_NAME}_sandboxes
     MPM_HOST_PROJECTS_DIR: ${MPM_HOST_PROJECTS_DIR:-}
   volumes:
     - mpm-data:/data
@@ -55,8 +54,8 @@ x-backend: &backend
       condition: service_healthy
     redis:
       condition: service_healthy
-    socket-proxy:
-      condition: service_started
+    docker-gate:
+      condition: service_healthy
 
 services:
   postgres:
@@ -86,6 +85,9 @@ services:
 
   api:
     <<: *backend
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
     # Direct API access (CLI, API tokens). Localhost-only by default; the browser goes through web.
     ports:
       - "${MPM_API_BIND:-127.0.0.1}:${MPM_API_PORT:-8000}:8000"
@@ -93,8 +95,12 @@ services:
   worker:
     <<: *backend
     command: ["arq", "app.worker.WorkerSettings"]
-    healthcheck:
-      disable: true
+    healthcheck: # the heartbeat the worker writes to Redis every 30 seconds
+      test: ["CMD", "python", "-c", "from app.api.health import _check_redis; assert _check_redis()['worker']['ok']"]
+      interval: 30s
+      timeout: 20s
+      start_period: 60s
+      start_interval: 3s
     # `sandboxes` is listed so that Compose creates the network; nothing on it can reach the worker.
     networks:
       - default
@@ -118,27 +124,39 @@ services:
       api:
         condition: service_healthy
 
-  # Docker API for creating sandbox containers, limited to containers/exec/images.
-  # Only api and worker can reach it (docker-control network); never the web container.
-  socket-proxy:
-    image: tecnativa/docker-socket-proxy:latest
+  # The only service that can reach Docker (backend/app/dockergate). It allows what sandboxes need, checks
+  # every field, and only touches this MPM's own containers. It has no secrets and no internet access, and
+  # only api and worker can reach it.
+  docker-gate:
+    image: mpm-api:local
+    pull_policy: never
     restart: unless-stopped
+    command: ["uvicorn", "app.dockergate.main:app", "--host", "0.0.0.0", "--port", "2375",
+              "--no-proxy-headers", "--no-access-log", "--timeout-graceful-shutdown", "5"]
+    user: "0:0" # the socket belongs to root
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH] # to look for symlinks in project folders that belong to other users
+    security_opt: ["no-new-privileges:true"]
     environment:
-      CONTAINERS: 1
-      EXEC: 1
-      IMAGES: 1
-      POST: 1
-      INFO: 0
-      NETWORKS: 0
-      VOLUMES: 0
-      BUILD: 0
-      SWARM: 0
-      SECRETS: 0
-      SYSTEM: 0
+      # Labels this MPM's containers, so that two installs on one machine leave each other's alone.
+      MPM_INSTALL: ${COMPOSE_PROJECT_NAME}
+      MPM_SANDBOX_WORKSPACES_VOLUME: ${COMPOSE_PROJECT_NAME}_workspaces
+      MPM_SANDBOX_NETWORK: ${COMPOSE_PROJECT_NAME}_sandboxes
+      MPM_SANDBOX_CPUS: ${MPM_SANDBOX_CPUS:-2}
+      MPM_SANDBOX_MEMORY_MB: ${MPM_SANDBOX_MEMORY_MB:-4096}
+      MPM_HOST_PROJECTS_DIR: ${MPM_HOST_PROJECTS_DIR:-}
+      MPM_PROJECTS_DIR: /projects
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ${MPM_HOST_PROJECTS_DIR:-./projects}:/projects:ro
     networks:
       - docker-control
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:2375/_ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
 
   # Not a service: `make sandbox-image` builds the image sandboxes run from.
   sandbox-image:
@@ -189,7 +207,7 @@ networks:
     internal: true
   # Sandboxes get internet access here but can't reach each other (or their services).
   sandboxes:
-    name: mpm_sandboxes
+    name: ${COMPOSE_PROJECT_NAME}_sandboxes
     driver_opts:
       com.docker.network.bridge.enable_icc: "false"
 
@@ -198,7 +216,7 @@ volumes:
   mpm-data:
   # Fixed name: sandbox containers mount it by name through the Docker API.
   workspaces:
-    name: mpm_workspaces
+    name: ${COMPOSE_PROJECT_NAME}_workspaces
   ollama:
   caddy-data:
   caddy-config:

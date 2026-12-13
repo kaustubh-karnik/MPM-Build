@@ -1,4 +1,4 @@
-"""A Docker exec whose output stream drops (the socket proxy closes connections silent for 10 minutes) must not
+"""A Docker exec whose output stream drops (the gate restarts, or a proxy closes silent connections) must not
 fail the session: the sandbox follows the command by polling, and its timeout still applies."""
 
 from __future__ import annotations

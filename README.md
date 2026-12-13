@@ -188,8 +188,8 @@ flowchart LR
     worker --> pg
     worker --> gw{{"LLM gateway<br/>role chains · fallback · cost"}}
     gw --> llms["OpenAI · Anthropic · Gemini<br/>OpenRouter · Ollama · …"]
-    worker -- "containers + exec only" --> proxy["socket-proxy"]
-    proxy --> box[["sandbox per session<br/>own worktree rw · .git ro"]]
+    worker -- "only what sandboxes need" --> gate["docker-gate"]
+    gate --> box[["sandbox per session<br/>own worktree rw · .git ro"]]
     worker --> forge["GitHub · Jira"]
 ```
 
@@ -214,7 +214,7 @@ flowchart TD
 
 - 🔁 **Model-agnostic loop.** Streaming with native tool calls, or a text tool protocol for models without them. Gemini's thought signatures and other providers' reasoning are carried between turns.
 - 🧪 **A deterministic gate.** The baseline is cached per base commit and command. The verdict is computed from test counts and failing-test names, outside the model.
-- 🧱 **Least privilege everywhere.** The api and worker reach Docker only through a socket proxy limited to containers and exec. The sandbox can't reach the proxy. Git commits run in the worker with hooks disabled.
+- 🧱 **Least privilege everywhere.** The api and worker reach Docker only through MPM's own gate, which checks every field of every request and only touches this install's sandboxes. The sandbox can't reach the gate. Git commits run in the worker with hooks disabled.
 - 📡 **Everything is an event.** The loop appends to `agent_events`. The UI, the replay and the benchmark exporter are all built from that one log.
 
 The [architecture guide](ARCHITECTURE.md) covers the data model, permissions, the gateway and every security boundary.
@@ -233,7 +233,7 @@ The [architecture guide](ARCHITECTURE.md) covers the data model, permissions, th
 | **Jobs** | arq on Redis; without Redis, runs are asyncio tasks inside the API |
 | **Data** | PostgreSQL (SQLite for local development) |
 | **LLM gateway** | httpx adapters (OpenAI-compatible and Anthropic), streaming, retries, fallback chains, usage and cost |
-| **Sandbox** | Docker Engine API through `tecnativa/docker-socket-proxy`; image with Python, uv, pytest, Node, Go and ripgrep |
+| **Sandbox** | Docker Engine API through a purpose-built gate; image with Python, uv, pytest, Node, Go and ripgrep |
 | **Git** | Worktrees per session, checkpoints, `git` driven from the worker |
 | **Web** | Next.js 14 (App Router), React 18, TypeScript, Server-Sent Events |
 | **Integrations** | GitHub REST (fine-grained PAT), Jira Cloud and Data Center |
@@ -276,7 +276,7 @@ Open **http://localhost:3000**, then:
 | `api` | FastAPI on port 8000 (localhost only); runs database migrations on start |
 | `worker` | arq worker that runs agent sessions |
 | `postgres`, `redis` | State and the job queue |
-| `socket-proxy` | Restricted Docker API (containers and exec only) used to start sandboxes |
+| `docker-gate` | The only service that can reach Docker. Starts sandboxes and refuses everything else |
 | `sandbox-image` *(build profile)* | Builds `mpm-sandbox:latest` |
 | `ollama` *(profile)* | Local models: `docker compose --profile ollama up -d` |
 | `caddy` *(profile)* | HTTPS on a cloud VM: set `MPM_DOMAIN` and `MPM_COOKIE_SECURE=true`, then `--profile caddy` |
@@ -392,7 +392,7 @@ In every mode, dangerous commands (`rm -rf /`, `git push --force`, `curl … | s
 | **Secrets** | LLM keys and GitHub and Jira tokens are encrypted with `MPM_MASTER_KEY`. The API never returns them, and they never appear in the sandbox's environment or in a prompt |
 | **Sandbox** | UID 1000, all capabilities dropped, CPU and memory limits, optional network. It sees **only its own worktree** (read-write) and the repository's `.git` (read-only): not your checkout, your other repos or other sessions. Sandboxes can't reach each other over the network |
 | **Approvals** | A convenience, not a boundary: running tests already runs code the agent wrote. The sandbox is the boundary. "Always allow" covers that exact command only |
-| **Docker** | The api and worker use a socket proxy limited to containers and exec. The sandbox can't reach it |
+| **Docker** | Only the gate has the Docker socket. It refuses privileged containers, host folders, host networks, root commands and any container that isn't this install's sandbox, so taking over the worker doesn't give away the machine. It has no secrets and no internet access |
 | **Git** | Commits go through the agent's `git_commit` tool, run in the worker with hooks and `core.fsmonitor` disabled, against a git dir the worker recorded itself |
 | **Health** | `GET /healthz` (process up), `GET /readyz` (database and Redis reachable), `GET /api/system/status` (signed in; includes the worker heartbeat) |
 
@@ -411,6 +411,7 @@ MPM-Build/
 │   │   ├── llm/             # gateway: presets, adapters, role chains, retries, usage and cost, probes
 │   │   ├── integrations/    # GitHub and Jira clients
 │   │   ├── retrieval/       # repository profile and symbol graph
+│   │   ├── dockergate/      # the only code that can reach Docker, and the rules for it
 │   │   ├── api/ auth/ core/ db/
 │   │   └── benchmarks.py    # snapshot exporter (python -m app.benchmarks)
 │   ├── migrations/          # Alembic

@@ -2,7 +2,7 @@
 
 - DockerSandbox: one container per session (MPM's sandbox image or the project's own),
   non-root, CPU/memory/pid limits, optional no-network, talking to Docker through the
-  Engine API (normally a restricted socket proxy). The container mounts the workspaces
+  Engine API (normally the Docker gate, app/dockergate, which must allow whatever is sent here). The container mounts the workspaces
   folder and the projects folder at the same paths the worker sees, so file tools
   (which run in the worker) and commands (which run in the container) see the same files.
 - LocalSandbox: a subprocess on this machine. No isolation; used for local development
@@ -719,8 +719,8 @@ class DockerSandbox:
             try:
                 await stream_task
             except httpx.TransportError as exc:
-                # The attach stream can drop while the command still runs: the socket proxy closes a connection
-                # that has been silent for 10 minutes (a hung test run prints nothing). Losing the stream mustn't
+                # The attach stream can drop while the command still runs: the gate restarted, or a proxy in between
+                # closes silent connections (a hung test run prints nothing). Losing the stream mustn't
                 # fail the session: follow the exec by polling, and keep the timeout and cancel working.
                 note = f"\n[mpm: lost the live output ({type(exc).__name__}); following the command's log]\n"
                 buffer.add(note)
