@@ -364,6 +364,7 @@ In every mode, dangerous commands (`rm -rf /`, `git push --force`, `curl … | s
 | `MPM_MASTER_KEY` | ➖ | Encrypts stored secrets. Generated into the data volume if empty; back it up with the database |
 | `MPM_HOST_PROJECTS_DIR` | ✅ | Host folder with your repositories (absolute path) |
 | `MPM_SANDBOX_DRIVER`, `MPM_SANDBOX_IMAGE`, `MPM_SANDBOX_CPUS`, `MPM_SANDBOX_MEMORY_MB` | ➖ | Where and how agent commands run |
+| `MPM_SANDBOX_IDLE_MINUTES` | ➖ | Stop idle sessions' sandboxes after this long (default 10; 0 never) |
 | `MPM_MEMORY_REFLECTION` | ➖ | Memory suggestions after sessions (on by default) |
 | `MPM_PUBLIC_URL` | ➖ | Address of this MPM, used for links in pull requests |
 | `MPM_WEB_PORT`, `MPM_WEB_BIND`, `MPM_API_PORT`, `MPM_API_BIND` | ➖ | Ports and bind addresses (localhost by default) |

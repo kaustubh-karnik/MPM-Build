@@ -152,7 +152,7 @@ IDLE_GAP_SECONDS = 300
 def idle_seconds(rows: list[AgentEvent]) -> float:
     """Wall-clock time left out of the timeline by compact_events (gaps past IDLE_GAP_SECONDS)."""
     total = 0.0
-    for a, b in zip(rows, rows[1:]):
+    for a, b in zip(rows, rows[1:], strict=False):
         if a.created_at and b.created_at:
             total += max((b.created_at - a.created_at).total_seconds() - IDLE_GAP_SECONDS, 0.0)
     return round(total, 1)

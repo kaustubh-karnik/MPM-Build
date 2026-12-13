@@ -383,6 +383,10 @@ class DockerSandbox:
     def __init__(self, spec: SandboxSpec, container_id: str | None = None):
         self.spec = spec
         self.container_id = container_id
+        # Called with the new id whenever a container is created (first use, or after the old one
+        # was deleted): the session runs the project's setup command there, since a fresh container
+        # has none of what the last one installed outside the worktree.
+        self.on_created: Callable[[str], Awaitable[None]] | None = None
 
     def _mounts(self) -> list[dict]:
         mounts = []
@@ -395,6 +399,13 @@ class DockerSandbox:
         return mounts
 
     async def ensure_started(self) -> str:
+        """Start the session's container, creating it if there is none (then on_created runs)."""
+        container_id, created = await self._start_or_create()
+        if created and self.on_created is not None:
+            await self.on_created(container_id)
+        return container_id
+
+    async def _start_or_create(self) -> tuple[str, bool]:
         async with _docker_client() as client:
             name = f"mpm-sandbox-{self.spec.session_id[:12]}"
             for ref in filter(None, (self.container_id, name)):
@@ -409,7 +420,7 @@ class DockerSandbox:
                 self.container_id = info["Id"]
                 if not info.get("State", {}).get("Running"):
                     await _check(await client.post(f"/containers/{self.container_id}/start"), "start sandbox")
-                return self.container_id
+                return self.container_id, False
             body = {
                 "Image": self.spec.image,
                 "Cmd": ["sleep", "infinity"],
@@ -437,7 +448,7 @@ class DockerSandbox:
             await _check(response, "create sandbox")
             self.container_id = response.json()["Id"]
             await _check(await client.post(f"/containers/{self.container_id}/start"), "start sandbox")
-            return self.container_id
+            return self.container_id, True
 
     async def _exec_once(
         self, client: httpx.AsyncClient, argv: list[str], cwd: str | None, env: dict[str, str], *, tty: bool = True

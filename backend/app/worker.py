@@ -1,6 +1,7 @@
 """Background worker (arq on Redis).
 
-Runs agent sessions (`run_agent_session`), plus a heartbeat the API's status page reads.
+Runs agent sessions (`run_agent_session`), a heartbeat the API's status page reads, and the
+sandbox janitor (`sweep_sandboxes`).
 
 Run with:  arq app.worker.WorkerSettings
 """
@@ -22,6 +23,12 @@ async def heartbeat(ctx) -> None:
 
 async def ping(ctx, message: str = "pong") -> str:
     return message
+
+
+async def sweep_sandboxes(ctx) -> None:
+    from app.agent.janitor import sweep_sandboxes as sweep
+
+    await sweep()
 
 
 async def run_agent_session(ctx, session_id: str) -> None:
@@ -53,6 +60,10 @@ class WorkerSettings:
     job_timeout = 6 * 3600  # agent runs can be long; they pause (and end) on approvals
     max_jobs = 8
     max_tries = 1  # a crashed run is marked interrupted and resumed by the user, not replayed blindly
-    cron_jobs = [cron(heartbeat, second={0, 30}, run_at_startup=False)]
+    cron_jobs = [
+        cron(heartbeat, second={0, 30}, run_at_startup=False),
+        # Stops idle sessions' sandboxes and removes orphaned ones (app/agent/janitor.py).
+        cron(sweep_sandboxes, minute=set(range(0, 60, 5)), second=15, run_at_startup=True),
+    ]
     on_startup = startup
     redis_settings = _redis_settings()

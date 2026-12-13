@@ -66,6 +66,9 @@ class MpmSettings(BaseSettings):
     host_projects_dir: str | None = None
     sandbox_cpus: float = 2.0
     sandbox_memory_mb: int = 4096
+    # Stop a session's sandbox after this many idle minutes (0: never). A stopped sandbox keeps
+    # what was installed in it and starts again on the session's next command.
+    sandbox_idle_minutes: int = 10
     # After a session goes idle, ask the fast model for lessons worth saving in the repo's memory file.
     memory_reflection: bool = True
     # The address people use to open MPM (e.g. https://mpm.example.com); used for links in pull requests.

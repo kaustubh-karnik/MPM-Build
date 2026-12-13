@@ -61,11 +61,3 @@ backend/evals/results/
 *.tmp
 *.bak
 docker-compose.override.yml
-
-################################################################################
-# IMPORTANT: .env file is TRACKED in this repo
-################################################################################
-# This means .env will be committed and shared
-# Only add non-sensitive placeholder values to .env
-# For actual secrets, use environment variables or CI/CD secrets
-# Do NOT add .env to .gitignore - it is intentionally tracked

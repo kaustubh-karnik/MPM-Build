@@ -211,7 +211,7 @@ async def delete_session(session_id: str, deleteBranch: bool | None = None, _use
     if sandbox_id:
         try:
             await (await sandbox_for(session_id, project_settings, sandbox_id)).stop()
-        except Exception:  # noqa: BLE001 - the janitor removes leftovers
+        except Exception:  # noqa: BLE001 - the janitor (agent/janitor.py) removes leftovers
             pass
 
     def remove():

@@ -214,20 +214,45 @@ class Agent:
             self.info.id, self.info.project_settings, self.info.sandbox_id,
             worktree=self.info.worktree, repo_path=self.info.repo_path,
         )  # fmt: skip
-        if self.info.context.get("setup_done"):
+        setup = self._setup_command()
+        if not setup:
             return
-        setup = (self.info.project_settings.get("setup_command") or "").strip()
-        if setup and self.sandbox.kind == "docker":
-            await self._run_setup(setup)
-        elif setup:
-            await self.sink.emit(
-                "notice", {"text": "Skipped the project's setup command: commands run on this machine (no sandbox), so its environment is used as is."}
-            )
+        if not isinstance(self.sandbox, DockerSandbox):
+            if not self.info.context.get("setup_done"):
+                await self.sink.emit(
+                    "notice", {"text": "Skipped the project's setup command: commands run on this machine (no sandbox), so its environment is used as is."}
+                )
+                await self._mark_setup_done(None)
+            return
+        # The setup command runs once per container: now if this session's container is new, and
+        # again whenever it has to be recreated (deleted by hand, or replaced after an image change),
+        # because a fresh container has none of what the old one installed outside the worktree.
+        self.sandbox.on_created = self._setup_container
+        container_id = await self.sandbox.ensure_started()
+        if self.info.context.get("setup_container") == container_id:
+            return
+        if "setup_container" not in self.info.context and self.info.context.get("setup_done") and container_id == self.info.sandbox_id:
+            # Set up before MPM recorded which container it ran in; this is that same container.
+            await self._mark_setup_done(container_id)
+            return
+        await self._setup_container(container_id)
+
+    def _setup_command(self) -> str:
+        return (self.info.project_settings.get("setup_command") or "").strip()
+
+    async def _setup_container(self, container_id: str) -> None:
+        setup = self._setup_command()
+        if setup:
+            await self._run_setup(setup, call_id=f"setup-{container_id[:12]}")
+        await self._mark_setup_done(container_id)
+
+    async def _mark_setup_done(self, container_id: str | None) -> None:
         self.info.context["setup_done"] = True
+        if container_id:
+            self.info.context["setup_container"] = container_id
         await asyncio.to_thread(store.update_session, self.info.id, context=self.info.context)
 
-    async def _run_setup(self, command: str) -> None:
-        call_id = "setup"
+    async def _run_setup(self, command: str, *, call_id: str = "setup") -> None:
         await self.sink.emit("tool.start", {"callId": call_id, "name": "setup", "arguments": {"command": command}})
 
         async def on_output(text: str) -> None:

@@ -1,0 +1,13 @@
+# MPM on the shared EC2 machine (the one PopReels uses), behind the shared nginx in /srv/edge.
+# Use it on top of the main file:
+#   docker compose -f docker-compose.yml -f deploy/compose.aws.yml up -d
+# The shared nginx reaches the web UI as http://mpm-web:3000 on the "edge" network.
+# The api and database stay off that network; nothing here publishes a public port.
+services:
+  web:
+    container_name: mpm-web
+    networks: [default, edge]
+
+networks:
+  edge:
+    external: true
