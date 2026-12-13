@@ -17,7 +17,7 @@ A self-hosted coding agent. Connect any LLM, point it at your repositories, and 
 
 <a href="#-benchmarks"><img src="https://img.shields.io/badge/%E2%96%B6%20Benchmarks-C2410C?style=for-the-badge&labelColor=0D0D0D" alt="Benchmarks" /></a> <a href="ARCHITECTURE.md"><img src="https://img.shields.io/badge/Architecture-0891B2?style=for-the-badge" alt="Architecture" /></a> <a href="docs/agent-context-and-memory.md"><img src="https://img.shields.io/badge/Context%20%26%20memory-6366F1?style=for-the-badge" alt="Context and memory" /></a> <a href="docs/delivery-and-tasks.md"><img src="https://img.shields.io/badge/Tasks%20%26%20delivery-059669?style=for-the-badge" alt="Tasks and delivery" /></a>
 
-<a href="https://github.com/kaustubh-karnik/MPM-Build/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kaustubh-karnik/MPM-Build/ci.yml?branch=main&style=for-the-badge&label=CI&labelColor=0D0D0D&color=059669" alt="CI" /></a> <a href="#-benchmarks"><img src="https://img.shields.io/badge/ShopStack-9%2F9%20verified-059669?style=for-the-badge&labelColor=0D0D0D" alt="ShopStack benchmark: 9 of 9 verified" /></a> <img src="https://img.shields.io/badge/python-3.12-D97706?style=for-the-badge&labelColor=0D0D0D" alt="Python 3.12" /> <img src="https://img.shields.io/badge/self--hosted-docker%20compose-0891B2?style=for-the-badge&labelColor=0D0D0D" alt="Self-hosted with Docker Compose" /> <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-525252?style=for-the-badge&labelColor=0D0D0D" alt="License: Apache 2.0" /></a> <a href="https://github.com/kaustubh-karnik/MPM-Build/commits/main"><img src="https://img.shields.io/github/last-commit/kaustubh-karnik/MPM-Build?style=for-the-badge&labelColor=0D0D0D&color=6366F1" alt="Last commit" /></a>
+<a href="https://github.com/kaustubh-karnik/MPM-Build/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kaustubh-karnik/MPM-Build/ci.yml?branch=main&style=for-the-badge&label=CI&labelColor=0D0D0D&color=059669" alt="CI" /></a> <img src="https://img.shields.io/badge/python-3.12-D97706?style=for-the-badge&labelColor=0D0D0D" alt="Python 3.12" /> <img src="https://img.shields.io/badge/self--hosted-docker%20compose-0891B2?style=for-the-badge&labelColor=0D0D0D" alt="Self-hosted with Docker Compose" /> <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-525252?style=for-the-badge&labelColor=0D0D0D" alt="License: Apache 2.0" /></a> <a href="https://github.com/kaustubh-karnik/MPM-Build/commits/main"><img src="https://img.shields.io/github/last-commit/kaustubh-karnik/MPM-Build?style=for-the-badge&labelColor=0D0D0D&color=6366F1" alt="Last commit" /></a>
 
 <br />
 <br />
@@ -73,6 +73,8 @@ A self-hosted coding agent. Connect any LLM, point it at your repositories, and 
 - Every session gets its own **git worktree** and **sandbox container**; your checkout is never touched
 - The container runs as a non-root user with all capabilities dropped, and sees **only its own worktree**
 - Secrets never reach the sandbox or a prompt
+- New projects can reach **package sites only**, so a bad dependency can't send your code elsewhere
+- Tests that need Postgres, Redis or another service get their own, [next to the sandbox](docs/environments.md)
 - Risky commands ask first, and **every push is your click**
 
 </td>
@@ -83,7 +85,7 @@ A self-hosted coding agent. Connect any LLM, point it at your repositories, and 
 ### 🧠 Any model
 - OpenAI, Anthropic, Gemini, OpenRouter, Groq, Cerebras, Mistral, DeepSeek, xAI, Azure…
 - Local: **Ollama**, LM Studio, vLLM or any OpenAI-compatible URL
-- **Main** and **Fast** roles, each a fallback chain with retries
+- **Main**, **Fast** and **Reviewer** roles, each a fallback chain with retries
 - Models without tool calling get a text tool protocol automatically; per-model prices give live cost
 
 </td>
@@ -168,10 +170,10 @@ A self-hosted coding agent. Connect any LLM, point it at your repositories, and 
 | `INC-108` search fails: missing `fuse.js` | Node | Gemini (free tier) | 53 ✓ 18 ✗ | 2 | free | 5 m 40 s |
 
 > [!NOTE]
-> **How to read this.** Each incident fixes only its own bug, so the remaining failures belong to the other incidents. *Fixed* counts tests that failed in the baseline and pass after the change. INC-104 adds two tests of its own. The Node tasks ran on Gemini's free tier, which falls back between Gemini models under rate limits and doesn't report token counts while streaming. Times count active agent time; a session that was paused and resumed later doesn't count the wait.
+> **How to read this.** Each incident fixes only its own bug, so the remaining failures belong to the other incidents. *Fixed* counts tests that failed in the baseline and pass after the change. INC-104 adds two tests of its own. The Node tasks ran on Gemini's free tier, which falls back between Gemini models under rate limits and doesn't report token counts while streaming. Times count active agent time; a session that was paused and resumed later doesn't count the wait. These runs were recorded before the clean-sandbox check and the reviewer existed, and haven't been repeated since.
 
 > [!TIP]
-> **The benchmark caught two bugs in MPM itself.** A dependency upgrade once broke three Jest files on import, so their failing tests *disappeared*, and the gate counted that as fixed. The gate now fails a run when fewer tests run than before. A hung test run also hit the Docker socket proxy's 10-minute idle timeout and errored the whole session. Commands now survive a dropped output stream, recover what they printed from a log, and time out normally.
+> **The benchmark caught two bugs in MPM itself.** A dependency upgrade once broke three Jest files on import, so their failing tests *disappeared*, and the gate counted that as fixed. The gate now fails a run when fewer tests run than before. A hung test run also hit the 10-minute idle timeout of the Docker socket proxy MPM used then and errored the whole session. Commands now survive a dropped output stream, recover what they printed from a log, and time out normally.
 
 Every row has a step-by-step replay, the final diff and the test output. Start MPM and open **`/benchmarks`**, or see [how snapshots are exported](frontend/nextjs/benchmarks/README.md).
 
@@ -191,7 +193,8 @@ flowchart LR
     worker --> gw{{"LLM gateway<br/>role chains · fallback · cost"}}
     gw --> llms["OpenAI · Anthropic · Gemini<br/>OpenRouter · Ollama · …"]
     worker -- "only what sandboxes need" --> gate["docker-gate"]
-    gate --> box[["sandbox per session<br/>own worktree rw · .git ro"]]
+    gate --> box[["sandbox per session<br/>own worktree rw · .git ro<br/>+ its test services"]]
+    box -- "package sites only" --> egress["egress-proxy"]
     worker --> forge["GitHub · Jira"]
 ```
 
@@ -204,7 +207,10 @@ flowchart TD
     C --> D["Agent loop: read · edit · run · test"]
     D --> E{"Verification gate<br/>before vs after"}
     E -- "fixed something, broke nothing" --> K{"Again in a clean sandbox"}
-    K -- "passes" --> F["✓ Verified<br/>and: does a test prove the fix?"]
+    K -- "passes" --> P["Do the new tests catch the bug<br/>on the original code?"]
+    P --> R{"Reviewer: does it<br/>match the ticket?"}
+    R -- "objects, once" --> G
+    R -- "fine" --> F["✓ Verified, with an evidence file"]
     K -- "fails" --> G
     E -- "new failure · fewer tests ran · nothing fixed" --> G["Evidence goes back to the agent"]
     G -- "at most 2 recovery rounds" --> D
@@ -215,7 +221,7 @@ flowchart TD
 **Highlights**
 
 - 🔁 **Model-agnostic loop.** Streaming with native tool calls, or a text tool protocol for models without them. Gemini's thought signatures and other providers' reasoning are carried between turns.
-- 🧪 **A deterministic gate.** The baseline is cached per base commit and command. The verdict is computed from test counts and failing-test names, outside the model.
+- 🧪 **A deterministic gate.** The baseline is cached per base commit, command and environment. The verdict is computed from test counts and failing-test names, outside the model.
 - 🧱 **Least privilege everywhere.** The api and worker reach Docker only through MPM's own gate, which checks every field of every request and only touches this install's sandboxes. The sandbox can't reach the gate. Git commits run in the worker with hooks disabled.
 - 📡 **Everything is an event.** The loop appends to `agent_events`. The UI, the replay and the benchmark exporter are all built from that one log.
 
@@ -348,7 +354,7 @@ In every mode, dangerous commands (`rm -rf /`, `git push --force`, `curl … | s
 <br />
 
 - **Test** lists a provider's models and pings one. **Probe** checks streaming and tool calling.
-- The **Main** role runs the agent. The **Fast** role does cheap jobs: summaries, commit messages, memory suggestions and the explore subagent.
+- The **Main** role runs the agent. The **Fast** role does cheap jobs: summaries, commit messages, memory suggestions and the explore subagent. The **Reviewer** role checks finished tasks; left empty, it uses the task's own model.
 - Each role is a fallback chain: MPM retries transient errors, then moves to the next model.
 - Set per-model prices to see cost under Settings → System & usage, and give tasks a budget.
 
@@ -447,6 +453,7 @@ MPM-Build/
 ├── docs/                    # design documents and README assets
 ├── scripts/make_env.py
 ├── docker-compose.yml
+├── compose.release.yml      # the same stack from published images
 ├── Makefile
 └── LICENSE, SECURITY.md, CONTRIBUTING.md, CHANGELOG.md, CODE_OF_CONDUCT.md
 ```
@@ -468,6 +475,8 @@ make benchmark-export PROJECT=<project> NAME="<run name>"      # snapshot a proj
 **Further reading:**
 - 📐 [ARCHITECTURE.md](ARCHITECTURE.md): components, data model, a session end to end, permissions, the gateway and security boundaries
 - 🧠 [docs/agent-context-and-memory.md](docs/agent-context-and-memory.md): prompt layout, context tiers, repository memory, repo map, explore subagent, evals
+- 🧱 [docs/environments.md](docs/environments.md): services for tests, custom images, internet access
+- 📦 [docs/releasing.md](docs/releasing.md): how a version is built, checked and published
 - 🚚 [docs/delivery-and-tasks.md](docs/delivery-and-tasks.md): integrations, publishing, review follow-up, task mode, the gate and the queue
 
 ---
@@ -479,6 +488,10 @@ make benchmark-export PROJECT=<project> NAME="<run name>"      # snapshot a proj
 - [x] **Context and memory:** context tiers, repo map, explore subagent, approved project memory
 - [x] **Delivery and task mode:** GitHub and Jira, pull requests, review follow-up, the verification gate and the queue
 - [x] **Benchmarks:** exported snapshots with digests and step-by-step replay
+- [x] **Test environments:** services next to the sandbox, and a second check in a clean one
+- [x] **Safe self-hosting:** Docker gate, restricted network, setup code and sign-in limits
+- [ ] **Upgrades:** a backup guide, and a tested upgrade from each release to the next
+- [ ] **Demo site** with the recorded benchmarks
 - [ ] **GitHub App** auth with per-repo installs and short-lived tokens
 - [ ] **Webhooks** for PR comments and issue labels, and tasks that start from labelled issues or JQL
 - [x] An **independent reviewer** that checks the diff against the ticket, on top of the gate

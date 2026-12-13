@@ -95,7 +95,7 @@ Tasks run in **Auto** mode unless a mode is chosen (or the project's default is 
 
 `AgentSession.task` holds `{source, state: baseline|working|done, rounds, baseline, gate, queueItem}`. It is exposed as `task` on the session and updated live by `task` events.
 
-1. **Baseline.** Before the first model call, MPM runs the project's test command in the sandbox (shown in the Terminal as "Tests before any change") and parses it like `run_tests`. Results are cached per project, base commit and command in `data_dir/baselines/`, so a batch of tasks on the same base runs the suite once. The agent gets a `<baseline>` note with the counts and the failing tests, so it knows what was already broken.
+1. **Baseline.** Before the first model call, MPM runs the project's test command in the sandbox (shown in the Terminal as "Tests before any change") and parses it like `run_tests`. Results are cached per project, base commit, command and environment in `data_dir/baselines/`, so a batch of tasks on the same base runs the suite once. The agent gets a `<baseline>` note with the counts and the failing tests, so it knows what was already broken.
 2. **Work.** The normal agent loop.
 3. **Gate.** When the agent stops calling tools, MPM checks the diff against the base and runs the tests again ("Verification"). `verify.evaluate` compares before and after:
 
