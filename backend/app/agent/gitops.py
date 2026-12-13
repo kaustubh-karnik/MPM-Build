@@ -234,6 +234,13 @@ def create_worktree(repo: Path, worktree: Path, branch: str, base_ref: str) -> s
     return base
 
 
+def add_detached_worktree(repo: Path, worktree: Path, commit: str) -> None:
+    """Check `commit` out in a temporary worktree, without a branch."""
+    worktree.parent.mkdir(parents=True, exist_ok=True)
+    git(repo, "worktree", "add", "--detach", str(worktree), commit)
+    register_worktree(worktree)
+
+
 def remove_worktree(repo: Path, worktree: Path, *, delete_branch: str | None = None) -> None:
     unregister_worktree(worktree)
     git(repo, "worktree", "remove", "--force", str(worktree), check=False)
@@ -379,6 +386,31 @@ def _restore_whole_file(worktree: Path, base: str, diff: FileDiff) -> None:
 
 def checkpoint_ref(session_id: str, number: int) -> str:
     return f"refs/mpm/checkpoints/{session_id}/{number}"
+
+
+def snapshot_commit(worktree: Path) -> str:
+    """A commit of the worktree as it is now. Nothing refers to it, so git removes it some weeks later."""
+    tree = snapshot_tree(worktree)
+    return git(worktree, "commit-tree", tree, "-p", head_commit(worktree), "-m", "mpm verification snapshot").strip()
+
+
+def restore_paths(worktree: Path, base: str, files: list[FileDiff]) -> None:
+    """Put these files back to how they were in `base`; files that didn't exist then are removed."""
+    root = worktree.resolve()
+    for f in files:
+        if f.status in ("added", "renamed") or (f.status == "binary" and not _exists_in(worktree, base, f.path)):
+            target = root / f.path
+            parent = target.parent.resolve()  # never follow a symlink the change added out of the worktree
+            if (parent == root or root in parent.parents) and (target.is_symlink() or target.is_file()):
+                target.unlink()
+    old = [f.old_path or f.path for f in files if f.status != "added"]
+    old = [p for p in old if _exists_in(worktree, base, p)]
+    if old:
+        git(worktree, "restore", f"--source={base}", "--worktree", "--", *old)
+
+
+def _exists_in(worktree: Path, ref: str, path: str) -> bool:
+    return bool(git(worktree, "ls-tree", ref, "--", path, check=False).strip())
 
 
 def create_checkpoint(worktree: Path, session_id: str, number: int, label: str) -> tuple[str, str, str]:

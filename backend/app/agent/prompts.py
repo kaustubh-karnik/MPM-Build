@@ -69,7 +69,9 @@ TASK_RULES = (
     "# Autonomous task\n"
     "Nobody is watching this run. Don't use ask_user unless you truly cannot continue; make reasonable choices and "
     "state them in your summary. The project's tests ran before you started (see <baseline>); an automatic check runs "
-    "them again when you finish and compares the results. Don't push or open a pull request: the user publishes the result."
+    "them again when you finish and compares the results. Then it repeats them in a fresh checkout and sandbox, so declare "
+    "every new dependency in the project's own files. For a bug fix, add a test that fails because of the bug: the check "
+    "also runs your tests against the original code to prove that they catch it. Don't push or open a pull request: the user publishes the result."
 )
 
 

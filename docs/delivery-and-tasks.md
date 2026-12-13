@@ -43,9 +43,9 @@ The header is scoped to `https://<host>/` of the connected account (`integration
   - the agent's final summary;
   - the source ticket (if it's a task);
   - the changed files;
-  - test evidence: the gate's verdict and baseline vs after when it's a task, otherwise the last `run_tests` result;
+  - test evidence: the gate's verdict, baseline vs after, the clean environment and the proof when it's a task, otherwise the last `run_tests` result;
   - the model, tokens and cost.
-- **Problems** that block publishing (no GitHub remote, not connected, no changes, the agent still running) and **warnings** that don't (the gate didn't pass).
+- **Problems** that block publishing (no GitHub remote, not connected, no changes, the agent still running) and **warnings** that don't (the gate didn't pass, or no test proves the fix).
 
 `POST /api/sessions/{id}/publish` with `{title, body, commitMessage, draft}`:
 
@@ -109,9 +109,37 @@ Tasks run in **Auto** mode unless a mode is chosen (or the project's default is 
 
 `weakened_tests` adds warnings when test files were deleted or lost more assertions than they gained. They are shown on the task card and the publish preview, for review.
 
-4. **Recovery.** On a retryable failure the gate appends `<verification-failed round=n>`: the reason, the failing tests and the tail of the output, with "don't skip or weaken tests". Then the loop continues, for up to two rounds (`MAX_RECOVERY_ROUNDS`). LLM errors use the gateway's fallback chain; infrastructure failures stop with the reason; the budget cap and step limit still apply.
+4. **Clean environment.** A pass in the agent's own sandbox can depend on something the agent left there. So MPM commits a snapshot, checks it out in a temporary worktree with its own sandbox and services, runs the setup command and runs the tests again (`cleanroom.py`, `loop._confirm`). Everything temporary is removed afterwards.
 
-5. The session ends `idle` with "Verification <verdict>: <reason>". The session card shows the verdict, baseline vs after, the number of rounds and any warnings. The user reviews the diff and publishes.
+| In the clean environment | Result |
+|---|---|
+| The tests pass | `passed`, marked "Passed in a clean environment" |
+| The tests fail twice | `failed`: the agent is told about undeclared dependencies, ignored files and leftover data |
+| The tests fail, then pass when repeated | `passed`, with a flaky-test warning |
+| Setup fails, and the change touches a dependency file | `failed` |
+| Setup fails otherwise, or the environment can't start | `infra` |
+
+If the project has services, a failure in the agent's sandbox isn't final either: its database may hold rows from earlier runs, so the clean run decides.
+
+The project setting **Confirm finished tasks in a clean environment** (`clean_verify`) is automatic by default: it skips projects whose tests didn't run in a new sandbox and that have no setup command.
+
+5. **Proof.** In a clean environment, MPM puts the changed test files on top of the original code and runs the tests. The result never changes the verdict:
+
+| Level | Meaning |
+|---|---|
+| `proven` | A test fails on the original code and passes with the change, or a test that failed in the baseline now passes |
+| `weak` | The new tests can't load on the original code because they use code the change adds |
+| `unproven` | No test was added or changed, or the changed tests also pass on the original code |
+| `not_applicable` | Only tests or documents changed |
+| `unknown` | The check was skipped or didn't finish |
+
+   "Unproven" is normal for a refactor. For a bug fix, it means nothing would catch the bug if it came back.
+
+   Known limit: if the tests run compiled output that only the setup command builds, they still run the fixed code in this step, so a good test can show as "unproven".
+
+6. **Recovery.** On a retryable failure the gate appends `<verification-failed round=n>`: the reason, the failing tests and the tail of the output, with "don't skip or weaken tests". Then the loop continues, for up to two rounds (`MAX_RECOVERY_ROUNDS`). LLM errors use the gateway's fallback chain; infrastructure failures stop with the reason; the budget cap and step limit still apply.
+
+7. The session ends `idle` with "Verification <verdict>: <reason>". The session card shows the verdict, baseline vs after, the clean environment, the proof, the number of rounds and any warnings. The user reviews the diff and publishes.
 
 ## UI
 

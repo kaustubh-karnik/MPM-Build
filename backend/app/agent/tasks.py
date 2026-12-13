@@ -263,7 +263,8 @@ def task_out(task: dict | None) -> dict | None:
     gate = task.get("gate") or {}
     return {
         "source": task.get("source"), "state": task.get("state"), "rounds": task.get("rounds", 0),
-        "baseline": _run_out(task.get("baseline")), "gate": {**{k: gate.get(k) for k in ("verdict", "reason", "fixed", "newFailures", "warnings")},
+        "baseline": _run_out(task.get("baseline")), "gate": {**{k: gate.get(k) for k in ("verdict", "reason", "fixed", "newFailures", "warnings", "proof")},
+        "clean": {**gate["clean"], "after": _run_out(gate["clean"].get("after"))} if gate.get("clean") else None,
         "after": _run_out(gate.get("after"))} if gate else None,
     }  # fmt: skip
 

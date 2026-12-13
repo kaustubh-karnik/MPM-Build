@@ -58,6 +58,8 @@ A self-hosted coding agent. Connect any LLM, point it at your repositories, and 
 - Task mode runs your tests **before** the agent starts and **after** it stops
 - The verdict comes from comparing the two runs, **never from the model's claim**
 - A test that passed and now fails, or tests that **stop running**, send the evidence back for up to two recovery rounds
+- A pass is confirmed in a **second, clean sandbox**, so an undeclared dependency can't slip through
+- The changed tests also run on the **original code**: if none fails there, the fix is marked **not proven**
 - Deleted tests and lost assertions are flagged for review
 
 </td>
@@ -197,7 +199,9 @@ flowchart TD
     B --> C["Baseline: run the project's tests"]
     C --> D["Agent loop: read · edit · run · test"]
     D --> E{"Verification gate<br/>before vs after"}
-    E -- "fixed something, broke nothing" --> F["✓ Verified"]
+    E -- "fixed something, broke nothing" --> K{"Again in a clean sandbox"}
+    K -- "passes" --> F["✓ Verified<br/>and: does a test prove the fix?"]
+    K -- "fails" --> G
     E -- "new failure · fewer tests ran · nothing fixed" --> G["Evidence goes back to the agent"]
     G -- "at most 2 recovery rounds" --> D
     E -- "tests can't run here" --> H["Infra: stop and say why"]

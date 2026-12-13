@@ -105,7 +105,10 @@ def delete_session_files(session: AgentSession, project: Project, *, delete_bran
         pass
     branch = session.branch if (delete_branch or (delete_branch is None and unchanged)) else None
     if repo.is_dir():
+        from app.agent.cleanroom import room_path
+
         gitops.remove_worktree(repo, worktree, delete_branch=branch)
+        gitops.remove_worktree(repo, room_path(worktree))  # left over if a worker crashed during verification
         gitops.delete_checkpoint_refs(repo, session.id)
     elif worktree.exists():
         shutil.rmtree(worktree, ignore_errors=True)

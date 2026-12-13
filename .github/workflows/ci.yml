@@ -155,6 +155,8 @@ jobs:
           PY
       - name: Project services work, survive a sandbox restart, and stay private to their session
         run: docker compose exec -T worker python - < backend/tests/smoke/services_smoke.py
+      - name: The gate catches undeclared dependencies and proves the fix in a clean environment
+        run: docker compose exec -T worker python - < backend/tests/smoke/verification_smoke.py
       - name: Logs on failure
         if: failure()
         run: docker compose logs --tail=200

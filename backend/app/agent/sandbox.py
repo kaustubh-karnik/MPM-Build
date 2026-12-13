@@ -795,11 +795,11 @@ class DockerSandbox:
         return text
 
     async def stop(self) -> None:
-        if not self.container_id:
-            return
+        # By name when the id isn't known: the container exists, but the run that created it didn't get to report it.
+        container = self.container_id or self._name("sandbox")
         async with _docker_client() as client:
             await self._remove_services(client)
-            await client.delete(f"/containers/{self.container_id}", params={"force": "true", "v": "true"})
+            await client.delete(f"/containers/{container}", params={"force": "true", "v": "true"})
         self.container_id = None
 
     def environment_key(self) -> str:

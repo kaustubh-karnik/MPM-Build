@@ -152,6 +152,9 @@ def _tests_section(info: dict[str, Any]) -> str:
             "|---|---|---|",
             f"| `{after.get('command', 'tests')}` | {cell(baseline)} | {cell(after)} |",
         ]
+        for label, part in (("Clean environment", gate.get("clean")), ("Proof", gate.get("proof"))):
+            if part and part.get("reason"):
+                lines.append(f"\n**{label}:** {part['reason']}")
         if gate.get("fixed"):
             lines.append("\nNow passing: " + ", ".join(f"`{t}`" for t in gate["fixed"][:15]))
         return "\n".join(lines)
@@ -242,6 +245,8 @@ async def preview(session_id: str) -> dict[str, Any]:
     warnings = []
     if gate and gate.get("verdict") not in ("passed", None):
         warnings.append(f"Verification {gate.get('verdict')}: {gate.get('reason') or ''}".strip())
+    elif (gate.get("proof") or {}).get("level") in ("weak", "unproven"):
+        warnings.append(gate["proof"]["reason"])
     delivery = info["delivery"]
     existing = bool(delivery.get("prNumber"))
     return {

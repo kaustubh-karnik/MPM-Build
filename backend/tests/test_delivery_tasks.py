@@ -193,7 +193,9 @@ def test_task_runs_baseline_fixes_and_passes_the_gate(agent_client, fake, shop_r
     assert "# Autonomous task" in first[0]["content"]
     assert any("<baseline>" in (m.get("content") or "") for m in first)
     names = [e["data"]["arguments"]["label"] for e in events(agent_client, session["id"]) if e["type"] == "tool.start" and e["data"]["name"] == "verify"]
-    assert names == ["Tests before any change", "Verification"]
+    assert names == ["Tests before any change", "Verification", "Verification in a fresh checkout"]
+    assert task["gate"]["clean"]["status"] == "passed"
+    assert task["gate"]["proof"]["level"] == "proven"  # a test that failed before passes now: nothing left to run
 
 
 def test_failed_gate_feeds_evidence_back_then_passes(agent_client, fake, shop_repo):

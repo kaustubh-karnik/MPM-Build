@@ -21,6 +21,7 @@ import httpx
 
 from app.agent import context as ctx_mod
 from app.agent import gitops, repo_memory, store, verify
+from app.agent.cleanroom import Room, clean_room
 from app.agent.events import EventSink, last_event_id
 from app.agent.permissions import decide
 from app.agent.prompts import build_system_prompt
@@ -278,20 +279,22 @@ class Agent:
             self.info.context["setup_container"] = container_id
         await asyncio.to_thread(store.update_session, self.info.id, context=self.info.context)
 
-    async def _run_setup(self, command: str, *, call_id: str = "setup") -> None:
+    async def _run_setup(self, command: str, *, call_id: str = "setup", room: Room | None = None) -> bool:
         await self.sink.emit("tool.start", {"callId": call_id, "name": "setup", "arguments": {"command": command}})
 
         async def on_output(text: str) -> None:
             await self.sink.emit("tool.output", {"callId": call_id, "text": text})
 
-        result = await self.sandbox.exec(command, cwd=self.info.worktree, timeout=1800, on_output=on_output, cancelled=self.cancelled)
-        if isinstance(self.sandbox, DockerSandbox) and self.sandbox.container_id != self.info.sandbox_id:
+        sandbox, cwd = (room.sandbox, room.worktree) if room else (self.sandbox, self.info.worktree)
+        result = await sandbox.exec(command, cwd=cwd, timeout=1800, on_output=on_output, cancelled=self.cancelled)
+        if room is None and isinstance(self.sandbox, DockerSandbox) and self.sandbox.container_id != self.info.sandbox_id:
             self.info.sandbox_id = self.sandbox.container_id
             await asyncio.to_thread(store.update_session, self.info.id, sandbox_id=self.info.sandbox_id)
         ok = result.exit_code == 0
         # The agent is told (see build_system_prompt), or it would chase import errors its change didn't cause.
-        self.info.context.pop("setup_failed", None)
-        if not ok:
+        if room is None:
+            self.info.context.pop("setup_failed", None)
+        if not ok and room is None:
             how = f"exit code {result.exit_code}" if result.exit_code is not None else "stopped before it finished"
             self.info.context["setup_failed"] = {"how": how, "output": result.output[-1500:]}
         await self.sink.emit(
@@ -299,10 +302,11 @@ class Agent:
             {"callId": call_id, "name": "setup", "ok": ok, "summary": "environment ready" if ok else f"setup failed (exit {result.exit_code})",
              "content": clip(result.output, UI_RESULT_CHARS)},
         )
+        return ok
 
     # ------------------------------------------------------------ tasks: baseline and verification gate
 
-    async def _run_check(self, call_id: str, command: str, label: str) -> tuple[dict, str]:
+    async def _run_check(self, call_id: str, command: str, label: str, room: Room | None = None) -> tuple[dict, str]:
         """Run the test command in the sandbox outside the model's control, shown in the UI like a tool call."""
         await self.sink.emit("tool.start", {"callId": call_id, "name": "verify", "arguments": {"command": command, "label": label}})
 
@@ -310,8 +314,9 @@ class Agent:
             await self.sink.emit("tool.output", {"callId": call_id, "text": text})
 
         env = {k: str(v) for k, v in (self.info.project_settings.get("env") or {}).items()}
-        result = await self.sandbox.exec(
-            command, cwd=self.info.worktree, timeout=verify.TEST_TIMEOUT_SECONDS, env=env, on_output=on_output, cancelled=self.cancelled
+        sandbox, cwd = (room.sandbox, room.worktree) if room else (self.sandbox, self.info.worktree)
+        result = await sandbox.exec(
+            command, cwd=cwd, timeout=verify.TEST_TIMEOUT_SECONDS, env=env, on_output=on_output, cancelled=self.cancelled
         )
         parsed = parse_test_output(result.output, None if (result.timed_out or result.cancelled) else result.exit_code)
         parsed.update({"command": command, "durationMs": result.duration_ms, "exitCode": result.exit_code})
@@ -385,19 +390,101 @@ class Agent:
                 await self._environment_failed(exc)
                 return False
         gate = verify.evaluate(task.get("baseline"), after, changed=len(files), command=command)
-        gate["warnings"] = verify.weakened_tests(files)
         gate["after"] = after
+        # A database keeps the rows of every run in this session, and tests can trip over them. So with services a
+        # failure here isn't final: the clean environment decides.
+        if gate["verdict"] == "passed" or (gate["verdict"] == "failed" and self.info.project_settings.get("services")):
+            gate, output = await self._confirm(gate, files, command, output, rounds + 1)
+        gate["warnings"] = [*verify.weakened_tests(files), *(gate.get("warnings") or [])]
         task["gate"] = gate
         if gate.get("retry") and rounds < verify.MAX_RECOVERY_ROUNDS and not await self.cancelled():
             task["rounds"] = rounds + 1
             task["state"] = "working"
             await self._save_task()
             await self.sink.emit("notice", {"text": f"Verification failed ({gate['reason']}). Sending the evidence back to the agent (round {rounds + 1} of {verify.MAX_RECOVERY_ROUNDS})."})
-            await asyncio.to_thread(store.add_message, self.info.id, "user", verify.recovery_message(gate, after or {}, output, rounds + 1))
+            await asyncio.to_thread(store.add_message, self.info.id, "user", verify.recovery_message(gate, (gate.get("clean") or {}).get("after") or after or {}, output, rounds + 1))
             return True
         task["state"] = "done"
         await self._save_task()
         return False
+
+    async def _confirm(self, gate: dict, files: list, command: str, output: str, attempt: int) -> tuple[dict, str]:
+        """The tests pass where the agent worked. Do they in a clean environment, and does a test prove the fix?"""
+        baseline = (self.info.task or {}).get("baseline")
+        passed_here = gate["verdict"] == "passed"
+        judge = verify.evaluate_clean if passed_here else verify.evaluate
+        proof = verify.proof_without_running(gate, files) if passed_here else None
+        setup = self._setup_command() if isinstance(self.sandbox, DockerSandbox) else ""
+        skipped = verify.clean_check_skipped(self.info.project_settings.get("clean_verify"), baseline, can_set_up=bool(setup))
+        if skipped and not passed_here:
+            return gate, output
+        if skipped:
+            proof = proof or {"level": "unknown", "tests": [], "reason": "Whether a test proves the fix wasn't checked: that needs the clean check."}
+            return {**gate, "proof": proof, "clean": {"status": "skipped", "reason": skipped}}, output
+
+        async def progress(text: str) -> None:
+            await self._notice(f"Clean environment: {text}")
+
+        async def prepare(room: Room, label: str) -> bool:
+            # Where setup failed for the agent too, its exit code says nothing about the change; the tests decide.
+            if not setup or await self._run_setup(setup, call_id=f"setup-{label}-{attempt}", room=room):
+                return True
+            return bool(self.info.context.get("setup_failed"))
+
+        def unavailable(reason: str) -> tuple[dict, str]:
+            if not passed_here:
+                return gate, output
+            reason = f"The tests pass in the agent's sandbox, but a clean one couldn't confirm it: {reason}"
+            return {**gate, "verdict": "infra", "retry": False, "reason": reason, "proof": proof,
+                    "clean": {"status": "unavailable", "reason": reason}}, output  # fmt: skip
+
+        try:
+            commit = await asyncio.to_thread(gitops.snapshot_commit, self.info.worktree)
+            async with clean_room(self.info, commit, progress) as room:
+                where = "a clean environment" if room.isolated else "a fresh checkout"
+                if not await prepare(room, "clean"):
+                    reason = "The project's setup command fails in a clean environment."
+                    if not verify.touches_manifest([f.path for f in files]):
+                        return unavailable(reason)
+                    reason += " It worked before your change, which touches the dependency files."
+                    return {**gate, "verdict": "failed", "retry": True, "reason": reason, "clean": {"status": "failed", "reason": reason}}, ""
+                clean, output = await self._run_check(f"clean-{attempt}", command, f"Verification in {where}", room)
+                result = judge(baseline, clean, changed=len(files), command=command)
+                flaky = []
+                if result["verdict"] == "failed":
+                    again, again_output = await self._run_check(f"clean-{attempt}-again", command, f"Second run in {where}", room)
+                    second = judge(baseline, again, changed=len(files), command=command)
+                    if second["verdict"] == "passed":
+                        names = ", ".join(result.get("newFailures") or []) or "the test run"
+                        flaky = [f"Flaky tests: {names} failed in one of two identical runs"]
+                        clean, output, result = again, again_output, second
+                if result["verdict"] != "passed":
+                    if clean.get("outcome") == "aborted":
+                        return unavailable(result["reason"])
+                    return {**gate, **result, "clean": {"status": "failed", "reason": result["reason"], "after": clean}}, output
+                if not passed_here:
+                    gate = {**gate, **result, "after": clean}
+                    proof = verify.proof_without_running(gate, files)
+                gate = {**gate, "warnings": flaky, "clean": {"status": "passed", "reason": f"The tests also pass in {where}.", "after": clean}}
+                # With services, the run above left its rows behind: a test that trips over them would look like proof.
+                if proof is None and not self.info.project_settings.get("services"):
+                    proof = await self._prove(room, files, command, clean, attempt)
+            if proof is None:
+                async with clean_room(self.info, commit, progress) as room:
+                    await prepare(room, "proof")
+                    proof = await self._prove(room, files, command, clean, attempt)
+        except (DockerError, httpx.HTTPError, gitops.GitError, OSError) as exc:
+            if (gate.get("clean") or {}).get("status") != "passed":
+                return unavailable(str(exc) or type(exc).__name__)
+            proof = {"level": "unknown", "tests": [], "reason": f"Whether a test proves the fix is unknown: {exc or type(exc).__name__}"}
+        return {**gate, "proof": proof}, output
+
+    async def _prove(self, room: Room, files: list, command: str, clean: dict, attempt: int) -> dict:
+        """Run the changed tests against the original code: a useful test fails there."""
+        tests, other = verify.split_changes(files)
+        await asyncio.to_thread(gitops.restore_paths, room.worktree, self.info.base_commit, other)
+        original, output = await self._run_check(f"proof-{attempt}", command, "Your tests on the original code (should fail)", room)
+        return verify.evaluate_proof((self.info.task or {}).get("baseline"), clean, original, output, [f.path for f in tests])
 
     # ------------------------------------------------------------ tools
 

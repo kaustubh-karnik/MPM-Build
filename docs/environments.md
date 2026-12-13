@@ -23,6 +23,8 @@ Each session has its own services, which no other session can reach. Their data 
 
 Limits: 4 services per project, 512 MB each unless you change it, 4 GB together. All services of a project share one network with the sandbox, so two of them can't use the same port.
 
+After a task's tests pass, MPM checks them again in a [second, clean environment](delivery-and-tasks.md#baseline-and-verification-gate) with its own services. While that runs, a session can use twice the memory, and the setup command runs again. You can turn it off in the project settings.
+
 ## Your own sandbox image
 
 The default image has Python, Node 20 and Go. For anything else, set **Sandbox image** to an image with your toolchain. MPM downloads it if this machine doesn't have it.

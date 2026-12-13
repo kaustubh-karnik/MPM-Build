@@ -24,6 +24,7 @@ export function ProjectSettingsPanel({
   const [mode, setMode] = useState<Mode>(project.defaultMode);
   const [testCommand, setTestCommand] = useState(s.test_command ?? "");
   const [setupCommand, setSetupCommand] = useState(s.setup_command ?? "");
+  const [cleanVerify, setCleanVerify] = useState(s.clean_verify === undefined ? "auto" : s.clean_verify ? "on" : "off");
   const [image, setImage] = useState(s.sandbox_image ?? "");
   const [services, setServices] = useState<ServiceRow[]>(() => toServiceRows(s.services));
   const [network, setNetwork] = useState<"on" | "off">(s.network ?? "on");
@@ -64,6 +65,7 @@ export function ProjectSettingsPanel({
           setup_command: setupCommand || undefined,
           sandbox_image: image || undefined,
           services: fromServiceRows(services),
+          clean_verify: cleanVerify === "auto" ? undefined : cleanVerify === "on",
           network,
           instructions: instructions || undefined,
           env,
@@ -162,6 +164,14 @@ export function ProjectSettingsPanel({
           </label>
         </div>
         <ServicesEditor rows={services} onChange={setServices} />
+        <label className="auth-label">
+          Confirm finished tasks in a clean environment (catches undeclared dependencies; runs setup and tests again)
+          <select className="auth-input" value={cleanVerify} onChange={(e) => setCleanVerify(e.target.value)}>
+            <option value="auto">When the tests can run there (default)</option>
+            <option value="on">Always</option>
+            <option value="off">Never</option>
+          </select>
+        </label>
         <div className="drawer__row">
           <label className="auth-label">
             Steps before pausing

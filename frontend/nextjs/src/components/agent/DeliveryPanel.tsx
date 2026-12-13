@@ -7,6 +7,7 @@ import {
   AgentSession,
   DeliveryInfo,
   GATE_LABEL,
+  PROOF_LABEL,
   PublishPreview,
   PullRequestFeedback,
   TaskInfo,
@@ -77,6 +78,23 @@ export function TaskSummary({ task }: { task: TaskInfo }) {
           </>
         )}
       </p>
+      {gate?.verdict === "passed" && (gate.clean || gate.proof) && (
+        <p className="task-card__evidence">
+          {gate.clean && (
+            <span className={`llm-badge llm-badge--${gate.clean.status === "passed" ? "yes" : "unknown"}`} title={gate.clean.reason}>
+              {gate.clean.status === "passed" ? "Passed in a clean environment" : "No clean check"}
+            </span>
+          )}
+          {gate.proof && PROOF_LABEL[gate.proof.level] && (
+            <span className={`llm-badge llm-badge--${PROOF_LABEL[gate.proof.level]?.tone}`} title={gate.proof.reason}>
+              {PROOF_LABEL[gate.proof.level]?.label}
+            </span>
+          )}
+        </p>
+      )}
+      {gate?.verdict === "passed" && gate.proof && gate.proof.level !== "not_applicable" && (
+        <p className="auth-hint">{gate.proof.reason}</p>
+      )}
       {gate?.newFailures && gate.newFailures.length > 0 && (
         <p className="auth-error">
           Now failing: {gate.newFailures.slice(0, 8).join(", ")}
@@ -84,7 +102,7 @@ export function TaskSummary({ task }: { task: TaskInfo }) {
       )}
       {gate?.warnings?.map((w) => (
         <p key={w} className="task-card__warning">
-          ⚠ {w}: review the test changes before publishing.
+          ⚠ {w}.{w.startsWith("Flaky") ? "" : " Review the test changes before publishing."}
         </p>
       ))}
     </div>

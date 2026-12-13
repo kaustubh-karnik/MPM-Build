@@ -38,6 +38,8 @@ export interface ProjectSettings {
   env?: Record<string, string>;
   permission_rules?: PermissionRule[];
   instructions?: string;
+  /** Confirm a pass in a clean environment. Unset: wherever the project's tests can run there. */
+  clean_verify?: boolean;
   memory_dir?: string;
   memory_suggestions?: boolean;
   /** Model calls per run before it pauses (default 60 in chat, 200 for tasks). */
@@ -142,7 +144,13 @@ export interface GateInfo {
   newFailures: string[] | null;
   warnings: string[] | null;
   after: TestRunSummary | null;
+  /** The same tests in a fresh checkout with its own sandbox. Missing on tasks from before this check existed. */
+  clean?: { status: "passed" | "failed" | "skipped" | "unavailable"; reason: string; after: TestRunSummary | null } | null;
+  /** Whether a test fails on the original code and passes with the change. */
+  proof?: { level: ProofLevel; reason: string; tests: string[] } | null;
 }
+
+export type ProofLevel = "proven" | "weak" | "unproven" | "unknown" | "not_applicable";
 
 export interface TaskInfo {
   source: TaskSource | null;
@@ -151,6 +159,14 @@ export interface TaskInfo {
   baseline: TestRunSummary | null;
   gate: GateInfo | null;
 }
+
+export const PROOF_LABEL: Record<ProofLevel, { label: string; tone: "yes" | "unknown" } | null> = {
+  proven: { label: "Fix proven by a test", tone: "yes" },
+  weak: { label: "Weak proof", tone: "unknown" },
+  unproven: { label: "Fix not proven", tone: "unknown" },
+  unknown: { label: "Proof not checked", tone: "unknown" },
+  not_applicable: null,
+};
 
 export const GATE_LABEL: Record<GateVerdict, { label: string; tone: "yes" | "no" | "unknown" }> = {
   passed: { label: "Verified", tone: "yes" },
