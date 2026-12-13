@@ -155,13 +155,22 @@ def parse_test_output(output: str, exit_code: int | None) -> dict:
     return {"runner": runner, "outcome": outcome, **counts, "failingTests": failing[:50]}
 
 
+def command_with_target(base: str, target: str) -> str:
+    """The test command plus a target, quoted so that the target can only ever be arguments."""
+    try:
+        words = shlex.split(target)
+    except ValueError as exc:
+        raise ToolError(f"target has unbalanced quotes: {exc}") from exc
+    return f"{base} {shlex.join(words)}" if words else base
+
+
 async def run_tests(ctx: ToolContext, args: dict) -> ToolResult:
     base = default_test_command(ctx.project_profile, ctx.project_settings)
     target = str(args.get("target") or "").strip()
     if args.get("command"):
         command = str(args["command"]).strip()
     elif base:
-        command = f"{base} {target}".strip() if target else base
+        command = command_with_target(base, target)
     else:
         raise ToolError(
             "No test command is known for this project. Pass `command` (for example 'python -m pytest -q'), "

@@ -193,7 +193,10 @@ def clean_settings(raw: dict[str, Any]) -> dict[str, Any]:
         for rule in raw["permission_rules"]:
             if not isinstance(rule, dict) or rule.get("action") not in ("allow", "deny") or not rule.get("tool"):
                 raise ProjectError("Each rule needs tool, pattern and action (allow or deny).")
-            rules.append({"tool": str(rule["tool"]), "pattern": str(rule.get("pattern") or "*"), "action": rule["action"]})
+            clean = {"tool": str(rule["tool"]), "pattern": str(rule.get("pattern") or "*"), "action": rule["action"]}
+            if rule.get("match") == "exact":
+                clean["match"] = "exact"
+            rules.append(clean)
         out["permission_rules"] = rules
     return out
 

@@ -132,7 +132,7 @@ def test_review_mode_asks_before_commands_and_resumes(agent_client, fake, shop_r
     result = next(e["data"] for e in events(agent_client, session["id"]) if e["type"] == "tool.result")
     assert result["name"] == "run_command" and "exit code 0" in result["summary"]
     rules = agent_client.get(f"/api/projects/{project['id']}").json()["settings"]["permission_rules"]
-    assert rules == [{"tool": "run_command", "pattern": "pip list", "action": "allow"}]
+    assert rules == [{"tool": "run_command", "pattern": "pip list", "action": "allow", "match": "exact"}]
 
 
 def test_denied_call_and_new_message_keep_history_valid(agent_client, fake, shop_repo):

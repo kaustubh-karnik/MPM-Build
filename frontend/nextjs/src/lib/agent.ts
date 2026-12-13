@@ -15,6 +15,8 @@ export interface PermissionRule {
   tool: string;
   pattern: string;
   action: "allow" | "deny";
+  /** "exact": only this command. Without it, `*` in the pattern is a wildcard. */
+  match?: "exact";
 }
 
 export interface ProjectSettings {

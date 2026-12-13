@@ -6,7 +6,10 @@ Modes (per project, overridable per session):
              reversible: diff, revert, checkpoints). Commands ask unless allowlisted.
   auto       edits and commands run freely.
   full_auto  like auto; from Phase 3 also pushes and opens PRs without asking.
-Dangerous commands ask in every mode unless a project rule explicitly allows them.
+Dangerous commands ask in every mode unless a project rule allows that exact command.
+
+Approvals are a convenience for the user, not a security boundary: running the tests already runs
+code the agent wrote. The sandbox is the boundary.
 """
 
 from __future__ import annotations
@@ -34,6 +37,17 @@ DEFAULT_COMMAND_ALLOWLIST = [
 
 # Shell features that chain or redirect: an allowlisted prefix proves nothing about the rest.
 _COMPOUND = re.compile(r"[;&|`<>]|\$\(|\n")
+
+# Redirection, substitution and subshells: what runs can't be judged from the text, so always ask.
+_OPAQUE = re.compile(r"[`<>(){}]|\$\(")
+_SEPARATORS = re.compile(r"&&|\|\||[;&|\n]")
+
+# Allowlisted tools with options that run another program or write a file.
+_UNSAFE_OPTIONS = re.compile(
+    r"^rg\b.*\s--(pre|hostname-bin)\b|^git\b.*\s--(output|ext-diff|textconv)\b"
+    r"|^go\b.*\s--?(exec|toolexec|vettool|o)\b|^tree\b.*\s-o",
+    re.DOTALL,
+)
 
 _DANGEROUS = [
     (re.compile(r"\brm\s+(-[a-zA-Z]*\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(-[a-zA-Z]+\s+)*(/|~|\*|\.\.?)(\s|/?$)"), "recursive delete of a top-level path"),
@@ -67,7 +81,31 @@ def _rule_matches(rule: dict, tool: str, subject: str) -> bool:
     if rule.get("tool") not in (tool, "*"):
         return False
     pattern = rule.get("pattern") or "*"
+    if rule.get("match") == "exact":
+        return subject.strip() == pattern
     return fnmatch.fnmatchcase(subject.strip(), pattern)
+
+
+def _is_exact(rule: dict) -> bool:
+    """Names one command. Rules saved before `match` existed count when they hold no wildcard."""
+    return rule.get("match") == "exact" or not any(c in (rule.get("pattern") or "*") for c in "*?[")
+
+
+def command_parts(command: str) -> list[str]:
+    """The commands in a chain. Separators inside quotes split too, which can only lead to asking."""
+    return [part.strip() for part in _SEPARATORS.split(command) if part.strip()]
+
+
+def _free_command(command: str) -> bool:
+    return not _UNSAFE_OPTIONS.search(command) and any(fnmatch.fnmatchcase(command, p) for p in DEFAULT_COMMAND_ALLOWLIST)
+
+
+def _command_allowed(command: str, tool: str, rules: list[dict]) -> bool:
+    """A wildcard rule speaks for one command, never for whatever is chained behind it: every part needs its own."""
+    if _OPAQUE.search(command):
+        return False
+    parts = command_parts(command)
+    return bool(parts) and all(_free_command(p) or any(_rule_matches(r, tool, p) for r in rules) for p in parts)
 
 
 def subject_for(tool: str, arguments: dict) -> str:
@@ -84,7 +122,11 @@ def decide(tool: str, risk: Risk, arguments: dict, mode: str, rules: list[dict] 
     subject = subject_for(tool, arguments)
 
     for rule in rules:
-        if rule.get("action") == "deny" and _rule_matches(rule, tool, subject):
+        if rule.get("action") != "deny":
+            continue
+        # A blocked command stays blocked when it's chained behind another one.
+        parts = command_parts(subject) if tool in ("run_command", "run_tests") else []
+        if any(_rule_matches(rule, tool, s) for s in (subject, *parts)):
             return PermissionResult("deny", f"blocked by project rule {rule.get('pattern')!r}")
 
     if risk in ("none", "read"):
@@ -93,12 +135,17 @@ def decide(tool: str, risk: Risk, arguments: dict, mode: str, rules: list[dict] 
     if mode == "plan":
         return PermissionResult("deny", "Plan mode is read-only. Describe the change instead, or ask the user to switch modes.")
 
-    explicit_allow = any(r.get("action") == "allow" and _rule_matches(r, tool, subject) for r in rules)
+    allow_rules = [r for r in rules if r.get("action") == "allow"]
+    exact_allow = any(_is_exact(r) and _rule_matches(r, tool, subject) for r in allow_rules)
 
-    runs_custom_command = tool == "run_command" or (tool == "run_tests" and bool(arguments.get("command")))
+    # A test target is appended to the test command, so shell syntax in it makes it a command of its own.
+    target = str(arguments.get("target") or "")
+    runs_custom_command = tool == "run_command" or (
+        tool == "run_tests" and (bool(arguments.get("command")) or bool(_COMPOUND.search(target)))
+    )
     if runs_custom_command:
         danger = dangerous_reason(subject)
-        if danger and not explicit_allow:
+        if danger and not exact_allow:
             return PermissionResult("ask", f"Potentially dangerous: {danger}.")
 
     if risk == "publish":
@@ -109,15 +156,22 @@ def decide(tool: str, risk: Risk, arguments: dict, mode: str, rules: list[dict] 
         return PermissionResult("allow", "edits stay in the session worktree")
 
     # exec
-    if mode in ("auto", "full_auto") or explicit_allow:
-        return PermissionResult("allow", "auto mode" if not explicit_allow else "project rule")
+    if mode in ("auto", "full_auto"):
+        return PermissionResult("allow", "auto mode")
+    if exact_allow:
+        return PermissionResult("allow", "project rule")
     if tool == "run_tests" and not runs_custom_command:
         return PermissionResult("allow", "running the project's tests")
-    if not _COMPOUND.search(subject) and any(fnmatch.fnmatchcase(subject.strip(), p) for p in DEFAULT_COMMAND_ALLOWLIST):
-        return PermissionResult("allow", "allowlisted command")
+    if runs_custom_command:
+        if not _COMPOUND.search(subject) and _free_command(subject.strip()):
+            return PermissionResult("allow", "allowlisted command")
+        if _command_allowed(subject, tool, allow_rules):
+            return PermissionResult("allow", "project rule")
+    elif any(_rule_matches(r, tool, subject) for r in allow_rules):
+        return PermissionResult("allow", "project rule")
     return PermissionResult("ask", "Commands need approval in review mode.")
 
 
 def always_allow_rule(tool: str, arguments: dict) -> dict:
-    """The rule 'Always allow' adds: the exact command or path, never a broad prefix."""
-    return {"tool": tool, "pattern": subject_for(tool, arguments).strip() or "*", "action": "allow"}
+    """The rule 'Always allow' adds: this command or path and nothing else, even if it contains `*`."""
+    return {"tool": tool, "pattern": subject_for(tool, arguments).strip(), "action": "allow", "match": "exact"}
