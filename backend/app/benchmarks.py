@@ -34,16 +34,12 @@ from sqlalchemy.orm import Session
 
 from app.agent import gitops
 from app.agent.delivery import delivery_out
-from app.agent.repo_memory import _SECRET_PATTERNS
+from app.agent.repo_memory import redact_tokens
 from app.agent.tasks import task_out
 from app.db.models import AgentEvent, AgentSession, Project
 from app.db.session import session_scope
 
 SCHEMA = "mpm-benchmark/1"
-
-# Token-shaped secrets only. The generic "password = ..." pattern would also hide ordinary code
-# (`password = data.get("password")`) in diffs and tool output, which is exactly what a reviewer wants to see.
-_REDACT = [p for p in _SECRET_PATTERNS if "password" not in p.pattern]
 
 MAX_DIFF_CHARS = 200_000
 MAX_TOOL_OUTPUT_CHARS = 30_000
@@ -62,9 +58,7 @@ class BenchmarkError(Exception):
 
 def _redact(value: Any) -> Any:
     if isinstance(value, str):
-        for pattern in _REDACT:
-            value = pattern.sub("[redacted]", value)
-        return value
+        return redact_tokens(value)
     if isinstance(value, list):
         return [_redact(v) for v in value]
     if isinstance(value, dict):

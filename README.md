@@ -61,6 +61,7 @@ A self-hosted coding agent. Connect any LLM, point it at your repositories, and 
 - A pass is confirmed in a **second, clean sandbox**, so an undeclared dependency can't slip through
 - The changed tests also run on the **original code**: if none fails there, the fix is marked **not proven**
 - A **reviewer with a fresh context** checks the diff against the ticket. It can send the task back once, but never overrules the tests
+- An **evidence file** records every test run, the environment and the review, tied to the exact code that was tested
 - Risky lines (secrets, disabled certificate or access checks, CI edits) and weakened tests are flagged for review
 
 </td>

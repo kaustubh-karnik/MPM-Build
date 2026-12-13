@@ -6,11 +6,11 @@ import asyncio
 import re
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.agent import delivery, tasks
+from app.agent import delivery, evidence, tasks
 from app.agent.permissions import MODES
 from app.api.projects import get_project_or_404
 from app.auth.deps import require_user
@@ -34,6 +34,16 @@ def _session_or_404(db: Session, session_id: str) -> AgentSession:
     if s is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found.")
     return s
+
+
+@router.get("/api/sessions/{session_id}/evidence")
+def evidence_file(session_id: str, _user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """What the task's verdict is based on, as a JSON file."""
+    record = (_session_or_404(db, session_id).task or {}).get("evidence")
+    if not record:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "This session has no evidence file: that comes with a finished task.")
+    headers = {"Content-Disposition": f'attachment; filename="{evidence.file_name(session_id)}"', "Cache-Control": "no-store"}
+    return Response(evidence.to_bytes(record), media_type="application/json", headers=headers)
 
 
 # ---------------------------------------------------------------- publishing

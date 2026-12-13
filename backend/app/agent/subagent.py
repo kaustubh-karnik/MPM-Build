@@ -135,6 +135,7 @@ async def run_loop(
     tool_calls_made = 0
     model_calls = 0
     tokens_in = tokens_out = 0
+    answered_by = None
     cost = 0.0
     seen: dict[str, int] = {}
     report = ""
@@ -160,6 +161,7 @@ async def run_loop(
                 continue
             raise
         model_calls += 1
+        answered_by = f"{result.provider_name}/{result.model}"
         if result.usage:
             tokens_in += result.usage.input_tokens
             tokens_out += result.usage.output_tokens
@@ -188,7 +190,7 @@ async def run_loop(
     limit = report_tokens * CHARS_PER_TOKEN
     if kind == "explore" and len(report) > limit:
         report = report[:limit] + "\n… [report cut to its size limit]"
-    stats = {"modelCalls": model_calls, "toolCalls": tool_calls_made, "inputTokens": tokens_in, "outputTokens": tokens_out, "costUsd": round(cost, 6)}
+    stats = {"modelCalls": model_calls, "toolCalls": tool_calls_made, "inputTokens": tokens_in, "outputTokens": tokens_out, "costUsd": round(cost, 6), "model": answered_by}
     await ctx.emit("subagent.end", {"parentCallId": parent, "kind": kind, "report": report, **stats})
     return report, stats
 

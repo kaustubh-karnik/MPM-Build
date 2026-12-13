@@ -623,7 +623,7 @@ function Workspace() {
                     : "Create PR"}
                 </button>
               </div>
-              {task && <TaskSummary task={task} />}
+              {task && <TaskSummary task={task} sessionId={session.id} />}
             </div>
             <ChatPanel
               session={session}

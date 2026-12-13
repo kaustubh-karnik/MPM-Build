@@ -175,6 +175,16 @@ def redact_secrets(text: str) -> str:
     return text
 
 
+# Without the generic "password = ..." pattern, which would also hide ordinary code (`password = data.get("password")`).
+_TOKEN_PATTERNS = [p for p in _SECRET_PATTERNS if "password" not in p.pattern]
+
+
+def redact_tokens(text: str) -> str:
+    for pattern in _TOKEN_PATTERNS:
+        text = pattern.sub("[redacted]", text)
+    return text
+
+
 def check_suggestion(section: str, title: str, body: str) -> tuple[str, str, str]:
     """Normalise and vet a suggested lesson; raises MemoryRejected for unsafe ones."""
     section = (section or "").strip().lower()

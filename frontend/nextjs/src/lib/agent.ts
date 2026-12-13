@@ -164,6 +164,7 @@ export interface RiskyChange {
 
 export interface TaskReview {
   status: "done" | "unavailable";
+  model?: string | null;
   reason?: string;
   requirements: { requirement: string; status: "met" | "not_met" | "unclear"; reason: string }[];
   findings: { severity: "high" | "medium" | "low"; file: string; line: number | null; reason: string }[];
@@ -180,6 +181,7 @@ export interface TaskInfo {
   rounds: number;
   baseline: TestRunSummary | null;
   gate: GateInfo | null;
+  hasEvidence?: boolean;
 }
 
 export const PROOF_LABEL: Record<ProofLevel, { label: string; tone: "yes" | "unknown" } | null> = {
@@ -421,6 +423,7 @@ export const agentApi = {
   projectMemory: (projectId: string) => request<ProjectMemory>(`/api/projects/${projectId}/memory`),
 
   // Delivery: publishing is always an explicit click.
+  evidenceUrl: (id: string) => `/api/sessions/${id}/evidence`,
   publishPreview: (id: string) => request<PublishPreview>(`/api/sessions/${id}/publish`),
   publish: (id: string, body: { title: string; body: string; commitMessage: string; draft: boolean }) =>
     request<PublishResult>(`/api/sessions/${id}/publish`, { method: "POST", body: json(body) }),

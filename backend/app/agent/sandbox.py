@@ -28,7 +28,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import httpx
 
@@ -805,6 +805,17 @@ class DockerSandbox:
     def environment_key(self) -> str:
         """For caching test results: the settings plus the exact image the container runs."""
         return hashlib.sha256(f"{self.spec.fingerprint()}|{self.image_id}".encode()).hexdigest()[:16]
+
+
+def describe_environment(sandbox: Any) -> dict[str, Any]:
+    """For the evidence file. Names of variables only: their values can be secrets."""
+    if not isinstance(sandbox, DockerSandbox):
+        return {"driver": "local"}
+    spec = sandbox.spec
+    return {
+        "driver": "docker", "key": sandbox.environment_key(), "image": spec.image, "imageId": sandbox.image_id or None, "network": spec.network,
+        "services": [{"name": s.get("name"), "image": s.get("image")} for s in spec.services], "variables": sorted(spec.env),
+    }  # fmt: skip
 
 
 def _timestamp(value: str | None) -> tuple[str, str]:

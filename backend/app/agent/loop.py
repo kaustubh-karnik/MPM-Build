@@ -20,12 +20,19 @@ from dataclasses import dataclass
 import httpx
 
 from app.agent import context as ctx_mod
-from app.agent import gitops, repo_memory, reviewer, risks, store, verify
+from app.agent import evidence, gitops, repo_memory, reviewer, risks, store, verify
 from app.agent.cleanroom import Room, clean_room
 from app.agent.events import EventSink, last_event_id
 from app.agent.permissions import decide
 from app.agent.prompts import build_system_prompt
-from app.agent.sandbox import DockerError, DockerSandbox, Sandbox, SandboxEnvironmentError, sandbox_for
+from app.agent.sandbox import (
+    DockerError,
+    DockerSandbox,
+    Sandbox,
+    SandboxEnvironmentError,
+    describe_environment,
+    sandbox_for,
+)
 from app.agent.tasks import task_out as tasks_out
 from app.agent.textproto import parse_tool_calls, to_text_protocol, tools_prompt
 from app.agent.tools import TOOLS_BY_NAME, ToolContext, ToolError, ToolResult, tools_for_mode
@@ -264,7 +271,22 @@ class Agent:
         """A task that can't be judged here: say so as the gate's result. The agent isn't to blame for it."""
         self.info.task = dict(self.info.task or {})
         self.info.task["gate"] = {"verdict": "infra", "reason": str(exc), "retry": False}
-        self.info.task["state"] = "done"
+        await self._finish_task()
+
+    async def _finish_task(self, tree: str | None = None, files: list | None = None) -> None:
+        """The gate has spoken: save its result, and what it is based on."""
+        task = self.info.task
+        task["state"] = "done"
+        try:
+            if tree is None or files is None:
+                tree, files = await asyncio.to_thread(lambda: (gitops.snapshot_tree(self.info.worktree), self._diff_files()))
+            task["evidence"] = await asyncio.to_thread(
+                evidence.build, self.info.id, task=task, tree=tree, files=files, environment=describe_environment(self.sandbox),
+                test_command=self._test_command(), setup_command=self._setup_command(),
+            )  # fmt: skip
+        except Exception:  # noqa: BLE001 - the verdict stands without its file
+            log.exception("could not write the evidence file for session %s", self.info.id)
+            task.pop("evidence", None)
         await self._save_task()
 
     def _setup_command(self) -> str:
@@ -327,6 +349,8 @@ class Agent:
             summary = f"{parsed['passed']} passed, {parsed['failed'] or 0} failed"
         else:
             summary = f"tests {parsed['outcome']}"
+        if self.info.task is not None:
+            evidence.add_check(self.info.task, label, parsed)
         await self.sink.emit("test.result", {"callId": call_id, **parsed})
         await self.sink.emit(
             "tool.result",
@@ -387,8 +411,7 @@ class Agent:
         if task.pop("reviewedTree", None) == tree:
             # The agent looked at the reviewer's points and left the code as it is: the last results still hold.
             task["gate"] = {**task["gate"], "review": {**task["gate"]["review"], "declined": True}}
-            task["state"] = "done"
-            await self._save_task()
+            await self._finish_task()
             return False
         files = await asyncio.to_thread(self._diff_files)
         command = self._test_command()
@@ -425,8 +448,7 @@ class Agent:
             await self.sink.emit("notice", {"text": f"The tests pass, but the reviewer found {len(problems)} problem(s). Sending them to the agent, once."})
             await asyncio.to_thread(store.add_message, self.info.id, "user", reviewer.feedback_message(problems))
             return True
-        task["state"] = "done"
-        await self._save_task()
+        await self._finish_task(tree, files)
         return False
 
     def _over_budget(self) -> bool:

@@ -276,6 +276,7 @@ def task_out(task: dict | None) -> dict | None:
         "baseline": _run_out(task.get("baseline")), "gate": {**{k: gate.get(k) for k in ("verdict", "reason", "fixed", "newFailures", "warnings", "proof", "risks", "review")},
         "clean": {**gate["clean"], "after": _run_out(gate["clean"].get("after"))} if gate.get("clean") else None,
         "after": _run_out(gate.get("after"))} if gate else None,
+        "hasEvidence": bool(task.get("evidence")),
     }  # fmt: skip
 
 

@@ -220,7 +220,7 @@ async def run(ctx: ToolContext, *, ticket: str, diff: str, files: list[Any], gat
     raw = parse(answer)
     if raw is None:
         return not_reviewed("The reviewer's answer wasn't usable."), stats
-    return {"status": "done", **await asyncio.to_thread(check, raw, ctx.worktree, files)}, stats
+    return {"status": "done", "model": stats["model"], **await asyncio.to_thread(check, raw, ctx.worktree, files)}, stats
 
 
 def not_reviewed(reason: str) -> dict[str, Any]:

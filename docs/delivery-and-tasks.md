@@ -45,7 +45,7 @@ The header is scoped to `https://<host>/` of the connected account (`integration
   - the changed files;
   - test evidence: the gate's verdict, baseline vs after, the clean environment, the proof and the review when it's a task, otherwise the last `run_tests` result;
   - the model, tokens and cost.
-- **Problems** that block publishing (no GitHub remote, not connected, no changes, the agent still running) and **warnings** that don't (the gate didn't pass, no test proves the fix, the reviewer objects, or the diff has risky changes).
+- **Problems** that block publishing (no GitHub remote, not connected, no changes, the agent still running) and **warnings** that don't (the gate didn't pass, no test proves the fix, the reviewer objects, the diff has risky changes, or the code changed after the verification).
 
 `POST /api/sessions/{id}/publish` with `{title, body, commitMessage, draft}`:
 
@@ -149,7 +149,18 @@ The project setting **Confirm finished tasks in a clean environment** (`clean_ve
 
 8. **Recovery.** On a retryable failure the gate appends `<verification-failed round=n>`: the reason, the failing tests and the tail of the output, with "don't skip or weaken tests". Then the loop continues, for up to two rounds (`MAX_RECOVERY_ROUNDS`). LLM errors use the gateway's fallback chain; infrastructure failures stop with the reason; the budget cap and step limit still apply.
 
-9. The session ends `idle` with "Verification <verdict>: <reason>". The session card shows the verdict, baseline vs after, the clean environment, the proof, the review, the number of rounds and any warnings. The user reviews the diff and publishes.
+9. **Evidence file.** When the gate finishes, MPM writes down what the verdict is based on (`evidence.py`). **Download the evidence file** on the task card gives you one JSON document with:
+
+   - the base commit, the changed files and the git tree ID of the tested code
+   - the environment: image and image ID, services, network, variable **names** (never values) and the commands
+   - every test run in order, including failed rounds, repeats and the run against the original code
+   - the proof, the reviewer's answer, the risky changes, and the models, tokens and cost up to that point
+
+   The pull request quotes the tree ID and the file's SHA-256. To check that a branch holds the tested code, compare the tree ID with `git rev-parse HEAD^{tree}`. If the code changed after the verification, the publish preview and the pull request name the files instead.
+
+   The file is a record, not a signature: someone who can edit the pull request can also change the SHA-256 in it. Token-shaped strings are removed, but read the file before you share it, because it contains test names, file paths and the reviewer's remarks.
+
+10. The session ends `idle` with "Verification <verdict>: <reason>". The session card shows the verdict, baseline vs after, the clean environment, the proof, the review, the number of rounds and any warnings. The user reviews the diff and publishes.
 
 ## UI
 

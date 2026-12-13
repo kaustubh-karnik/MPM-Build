@@ -39,7 +39,7 @@ function ReviewResult({ review }: { review: TaskReview }) {
       open={unmet || review.findings.some((f) => f.severity === "high")}
     >
       <summary>
-        Reviewer: {met} of {review.requirements.length} requirements met,{" "}
+        Reviewer{review.model ? ` (${review.model})` : ""}: {met} of {review.requirements.length} requirements met,{" "}
         {review.findings.length || "no"} finding
         {review.findings.length === 1 ? "" : "s"}
       </summary>
@@ -79,7 +79,14 @@ function ReviewResult({ review }: { review: TaskReview }) {
 }
 
 /** Where a task came from, how it's going, and what the verification gate said. */
-export function TaskSummary({ task }: { task: TaskInfo }) {
+export function TaskSummary({
+  task,
+  sessionId,
+}: {
+  task: TaskInfo;
+  /** Only in the workspace: a recorded benchmark has no file to download. */
+  sessionId?: string;
+}) {
   const gate = task.gate;
   const source = task.source;
   const sourceLabel =
@@ -171,6 +178,15 @@ export function TaskSummary({ task }: { task: TaskInfo }) {
         </p>
       ))}
       {gate?.review && <ReviewResult review={gate.review} />}
+      {sessionId && task.hasEvidence && task.state === "done" && (
+        <a
+          className="task-card__link"
+          href={agentApi.evidenceUrl(sessionId)}
+          download
+        >
+          Download the evidence file
+        </a>
+      )}
     </div>
   );
 }

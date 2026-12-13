@@ -16,7 +16,7 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.agent import gitops, reviewer, risks, store
+from app.agent import evidence, gitops, reviewer, risks, store
 from app.agent.events import append_event
 from app.core.settings import get_mpm_settings
 from app.db.models import AgentEvent, AgentMessage, AgentSession, LlmModel, utcnow
@@ -128,6 +128,8 @@ def changes(info: dict[str, Any]) -> list[dict]:
     tree = gitops.snapshot_tree(worktree)
     files = gitops.parse_diff(gitops.diff_text(worktree, info["base_commit"], tree))
     info["risks"] = risks.risky_changes(files)  # from the diff as it is now: also for chats, and edits after the gate
+    if record := (info["task"] or {}).get("evidence"):
+        info["untested"] = evidence.changed_since(record, worktree, tree)
     return [{"path": f.path, "status": f.status, "additions": f.additions, "deletions": f.deletions} for f in files]
 
 
@@ -191,6 +193,23 @@ def _review_section(info: dict[str, Any]) -> str:
     return "\n\n".join(line for line in lines if line)
 
 
+def _evidence_line(info: dict[str, Any]) -> str:
+    record = (info["task"] or {}).get("evidence")
+    if not record:
+        return ""
+    if untested := info.get("untested"):
+        return _untested(untested)
+    return (
+        f"The tested code is git tree `{record['code']['tree']}` (compare with `git rev-parse HEAD^{{tree}}`). "
+        f"Evidence file: `{evidence.file_name(info['id'])}`, SHA-256 `{evidence.digest(record)}`."
+    )
+
+
+def _untested(paths: list[str]) -> str:
+    more = f" and {len(paths) - 5} more" if len(paths) > 5 else ""
+    return f"The code changed after the verification, so its result doesn't cover: {', '.join(paths[:5])}{more}."
+
+
 def _source_section(info: dict[str, Any]) -> tuple[str, str]:
     """(line for the body, closing keyword line) for the task's source."""
     source = (info["task"] or {}).get("source") or {}
@@ -217,7 +236,7 @@ def build_body(info: dict[str, Any], files: list[dict]) -> str:
         "## Summary", summary,
         *([source_line] if source_line else []),
         "## Changes", "\n".join(file_lines) or "(no file changes)",
-        "## Tests", _tests_section(info),
+        "## Tests", _tests_section(info), *([line] if (line := _evidence_line(info)) else []),
         *(["## Review", review] if (review := _review_section(info)) else []),
         "## Details", " · ".join(d for d in details if d),
         *([closes] if closes else []),
@@ -278,6 +297,8 @@ async def preview(session_id: str) -> dict[str, Any]:
         warnings.append("The reviewer still objects. " + " ".join(problems_found))
     elif (gate.get("review") or {}).get("status") == "unavailable":
         warnings.append(reviewer.headline(gate["review"]))
+    if info.get("untested"):
+        warnings.insert(0, _untested(info["untested"]))
     warnings += [risks.describe(r) for r in info["risks"]]
     delivery = info["delivery"]
     existing = bool(delivery.get("prNumber"))
