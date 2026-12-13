@@ -189,6 +189,16 @@ def test_unusable_answers(text):
     assert reviewer.parse(text) is None
 
 
+def test_changed_files_are_attached_as_far_as_they_fit(tmp_path):
+    (tmp_path / "a.py").write_text("small = 1\n")
+    (tmp_path / "b.py").write_text("b" * 900)
+    (tmp_path / "new.py").write_text("in the diff already\n")
+    (tmp_path.parent / "out.py").write_text("outside")
+    files = [*diff("a.py", "+x"), *diff("b.py", "+x"), *diff("new.py", "+x", mode="new file mode 100644"), *diff("../out.py", "+x"), *diff("gone.py", "+x")]
+    assert reviewer.attachments(tmp_path, files, 500) == '<file path="a.py">\nsmall = 1\n\n</file>'
+    assert reviewer.attachments(tmp_path, files, -5) == ""
+
+
 def test_long_diff_is_cut_and_says_so():
     text = reviewer.brief("t", "x" * 500, {"reason": "ok"}, None, [], 100)
     assert "x" * 101 not in text and "the diff is longer" in text

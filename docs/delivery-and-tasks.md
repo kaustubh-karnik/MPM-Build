@@ -139,7 +139,7 @@ The project setting **Confirm finished tasks in a clean environment** (`clean_ve
 
 6. **Risky changes.** Pattern checks on the diff (`risks.py`) point out lines a person should look at: certificate checks turned off, hard-coded secrets, shell commands and `eval`, unescaped HTML, removed or disabled access checks, skipped tests, install scripts and CI changes. They are warnings on the task card, in the publish preview and in the pull request, also for chat sessions. They never change the verdict, and a secret is never quoted. No warning doesn't mean the change is safe.
 
-7. **Reviewer.** When the tests pass (or the project has no test command), a model with a fresh context checks the change (`reviewer.py`). It gets the ticket, the diff and the test results, and can read the repository. It doesn't see the agent's reasoning or run anything. It marks each requirement of the ticket as met, not met or unclear, and lists defects.
+7. **Reviewer.** When the tests pass (or the project has no test command), a model with a fresh context checks the change (`reviewer.py`). It gets the ticket, the diff and the test results, and can read the repository. It doesn't see the agent's reasoning or run anything. It marks each requirement of the ticket as met, not met or unclear, and lists defects and changes the ticket did not ask for.
 
    - A finding must quote code that exists in that file, or it is dropped.
    - An unmet requirement or a high finding sends the task back to the agent **once**. The tests then run again, and so does the reviewer. If the agent disagrees and changes nothing, the card says so.
