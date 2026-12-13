@@ -93,7 +93,7 @@ export function RolesEditor({
                 </li>
               ))}
               {chain.length === 0 && (
-                <li className="auth-hint">{role === "fast" ? "Not set: uses the Main models." : "No model assigned yet."}</li>
+                <li className="auth-hint">{role === "fast" ? "Not set: uses the Main models." : role === "reviewer" ? "Not set: uses the task's own model." : "No model assigned yet."}</li>
               )}
             </ol>
             {available.length > 0 && chain.length < 5 && (

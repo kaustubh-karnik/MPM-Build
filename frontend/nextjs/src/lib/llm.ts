@@ -228,6 +228,11 @@ export const ROLE_INFO: Record<string, { label: string; description: string }> =
     label: "Fast",
     description: "Cheap jobs: commit messages, titles, summarizing long sessions. Falls back to Main when empty.",
   },
+  reviewer: {
+    label: "Reviewer",
+    description:
+      "Checks a finished task against its ticket, without seeing the agent's reasoning. A different model than Main catches more. When empty, it uses the task's own model.",
+  },
 };
 
 export function formatTokens(value: number | null): string {

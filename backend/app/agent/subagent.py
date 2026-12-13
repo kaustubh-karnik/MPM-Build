@@ -1,4 +1,6 @@
-"""The explore subagent: research in a clean context, hand back a short report.
+"""Subagents: read-only work in a clean context that ends in a short report.
+
+`run_loop` is the nested loop. Two things use it: the `explore` tool below and the reviewer (reviewer.py).
 
 The main agent calls `explore(task)`. A nested loop then runs on its own in-memory history with read-only tools
 and a fixed budget, and its final answer (at most ~1,500 tokens) becomes the tool result. The main context only
@@ -15,7 +17,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from app.agent import repomap, store
 from app.agent.textproto import parse_tool_calls, to_text_protocol, tools_prompt
@@ -69,19 +73,22 @@ class _Model:
     native_tools: bool
 
 
-def _model() -> _Model:
+def resolve_model(role: str, model_ref: str | None = None) -> _Model:
     with session_scope() as db:
-        chain = resolve_role_chain(db, ROLE) or resolve_role_chain(db, "main")
-        model: LlmModel | None = chain[0].model if chain else None
+        if model_ref:
+            model: LlmModel | None = db.get(LlmModel, model_ref)
+        else:
+            chain = resolve_role_chain(db, role) or resolve_role_chain(db, "main")
+            model = chain[0].model if chain else None
         if model is None:
             raise gateway.NoModelConfigured("main")
         return _Model(model.context_window or DEFAULT_WINDOW, model.supports_tools is not False)
 
 
-def _explore_tools() -> list[Tool]:
+def _tools(names: tuple[str, ...]) -> list[Tool]:
     from app.agent.tools import TOOLS_BY_NAME
 
-    return [TOOLS_BY_NAME[name] for name in EXPLORE_TOOL_NAMES if name in TOOLS_BY_NAME]
+    return [TOOLS_BY_NAME[name] for name in names if name in TOOLS_BY_NAME]
 
 
 def _trim(history: list[Message], budget_chars: int) -> None:
@@ -96,19 +103,34 @@ def _trim(history: list[Message], budget_chars: int) -> None:
 
 
 async def run_explore(ctx: ToolContext, task: str, focus: list[str] | None = None) -> ToolResult:
-    tools = _explore_tools()
-    by_name = {tool.name: tool for tool in tools}
-    specs = [tool.spec() for tool in tools]
-    model = await asyncio.to_thread(_model)
-    window_tokens = min(model.window, CONTEXT_BUDGET_TOKENS)
     map_text = await asyncio.to_thread(repomap.build_repo_map, ctx.worktree, max_tokens=600, focus=focus or None)
     system = SYSTEM.format(max_calls=MAX_CALLS, report_tokens=MAX_REPORT_TOKENS, repo_map=map_text)
+    brief = task + (f"\n\nStart from: {', '.join(focus)}" if focus else "")
+    report, stats = await run_loop(
+        ctx, kind="explore", title=task, system=system, brief=brief, tool_names=EXPLORE_TOOL_NAMES, max_calls=MAX_CALLS,
+        report_tokens=MAX_REPORT_TOKENS, final_nudge=FINAL_NUDGE, role=ROLE,
+    )  # fmt: skip
+    report = report or "The explorer finished without a report. Investigate directly instead."
+    return ToolResult(
+        report, summary=f"explored: {stats['toolCalls']} tool calls, {stats['modelCalls']} model calls", data={"report": report, **stats}
+    )
+
+
+async def run_loop(
+    ctx: ToolContext, *, kind: str, title: str, system: str, brief: str, tool_names: tuple[str, ...], max_calls: int,
+    report_tokens: int, final_nudge: str, role: str, model_ref: str | None = None, check: Callable[[str], str | None] | None = None,
+) -> tuple[str, dict[str, Any]]:  # fmt: skip
+    """Run the nested loop until the model reports. `check` may complain about the report once; the model then rewrites it."""
+    tools = _tools(tool_names)
+    by_name = {tool.name: tool for tool in tools}
+    specs = [tool.spec() for tool in tools]
+    model = await asyncio.to_thread(resolve_model, role, model_ref)
+    window_tokens = min(model.window, CONTEXT_BUDGET_TOKENS)
     if not model.native_tools:
         system += "\n\n" + tools_prompt(specs)
-    brief = task + (f"\n\nStart from: {', '.join(focus)}" if focus else "")
     history: list[Message] = [Message.system(system), Message.user(brief)]
     parent = ctx.call_id
-    await ctx.emit("subagent.start", {"parentCallId": parent, "kind": "explore", "task": task})
+    await ctx.emit("subagent.start", {"parentCallId": parent, "kind": kind, "task": title})
 
     tool_calls_made = 0
     model_calls = 0
@@ -119,19 +141,19 @@ async def run_explore(ctx: ToolContext, task: str, focus: list[str] | None = Non
     final = False
     while True:
         if await ctx.cancelled():
-            report = report or "(stopped by the user before the explorer finished)"
+            report = report or "(stopped by the user before it finished)"
             break
-        final = final or tool_calls_made >= MAX_CALLS
+        final = final or tool_calls_made >= max_calls
         _trim(history, int(window_tokens * 0.75 * CHARS_PER_TOKEN))
         messages = history if model.native_tools else to_text_protocol(history)
         if final:
-            messages = [*messages, Message.user(FINAL_NUDGE)]
+            messages = [*messages, Message.user(final_nudge)]
         request = ChatRequest(
             messages=messages, tools=[] if final or not model.native_tools else specs,
-            max_output_tokens=MAX_REPORT_TOKENS + 500 if final else None,
+            max_output_tokens=report_tokens + 500 if final else None,
         )  # fmt: skip
         try:
-            result = await gateway.chat(request, role=ROLE, purpose="explore")
+            result = await gateway.chat(request, role=None if model_ref else role, model_ref=model_ref, purpose=kind)
         except LlmError as exc:
             if exc.kind == "context_length" and not final:
                 final = True
@@ -151,23 +173,24 @@ async def run_explore(ctx: ToolContext, task: str, focus: list[str] | None = Non
             content, calls = parse_tool_calls(content)
         if final or not calls:
             report = content.strip()
-            break
+            complaint = check(report) if check else None
+            if complaint is None:
+                break
+            check, final, final_nudge = None, True, complaint
+            history.append(Message(role="assistant", content=report or "(empty)"))
+            continue
         history.append(Message(role="assistant", content=content or None, tool_calls=calls, reasoning=result.reasoning))
         for call in calls:
             output = await _run_tool(ctx, by_name, call, seen)
             tool_calls_made += 1
             history.append(Message(role="tool", content=output, tool_call_id=call.id, name=call.name))
 
-    limit = MAX_REPORT_TOKENS * CHARS_PER_TOKEN
-    if len(report) > limit:
+    limit = report_tokens * CHARS_PER_TOKEN
+    if kind == "explore" and len(report) > limit:
         report = report[:limit] + "\n… [report cut to its size limit]"
-    if not report:
-        report = "The explorer finished without a report. Investigate directly instead."
     stats = {"modelCalls": model_calls, "toolCalls": tool_calls_made, "inputTokens": tokens_in, "outputTokens": tokens_out, "costUsd": round(cost, 6)}
-    await ctx.emit("subagent.end", {"parentCallId": parent, "kind": "explore", "report": report, **stats})
-    return ToolResult(
-        report, summary=f"explored: {tool_calls_made} tool calls, {model_calls} model calls", data={"report": report, **stats}
-    )
+    await ctx.emit("subagent.end", {"parentCallId": parent, "kind": kind, "report": report, **stats})
+    return report, stats
 
 
 async def _run_tool(ctx: ToolContext, by_name: dict[str, Tool], call: ToolCall, seen: dict[str, int]) -> str:

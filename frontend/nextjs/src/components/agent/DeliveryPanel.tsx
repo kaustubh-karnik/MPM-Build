@@ -11,6 +11,7 @@ import {
   PublishPreview,
   PullRequestFeedback,
   TaskInfo,
+  TaskReview,
   TestRunSummary,
   agentApi,
 } from "@/lib/agent";
@@ -24,6 +25,57 @@ function counts(run: TestRunSummary | null): string {
   if (run.passed != null)
     return `${run.passed} passed, ${run.failed ?? 0} failed`;
   return run.outcome ?? "unknown";
+}
+
+function ReviewResult({ review }: { review: TaskReview }) {
+  if (review.status !== "done")
+    return <p className="auth-hint">Not reviewed: {review.reason}</p>;
+  const met = review.requirements.filter((r) => r.status === "met").length;
+  const open = review.requirements.filter((r) => r.status !== "met");
+  const unmet = open.some((r) => r.status === "not_met");
+  return (
+    <details
+      className="task-card__review"
+      open={unmet || review.findings.some((f) => f.severity === "high")}
+    >
+      <summary>
+        Reviewer: {met} of {review.requirements.length} requirements met,{" "}
+        {review.findings.length || "no"} finding
+        {review.findings.length === 1 ? "" : "s"}
+      </summary>
+      {review.declined && (
+        <p className="auth-hint">
+          The agent saw these points and left the code as it is. Its last
+          message says why.
+        </p>
+      )}
+      <ul>
+        {[...open, ...review.requirements.filter((r) => r.status === "met")].map((r) => (
+          <li key={r.requirement}>
+            <span
+              className={`llm-badge llm-badge--${r.status === "met" ? "yes" : r.status === "not_met" ? "no" : "unknown"}`}
+            >
+              {r.status === "met" ? "Met" : r.status === "not_met" ? "Not met" : "Unclear"}
+            </span>{" "}
+            {r.requirement}
+            {r.status !== "met" && r.reason && <span className="auth-hint"> {r.reason}</span>}
+          </li>
+        ))}
+        {review.findings.map((f) => (
+          <li key={`${f.file}:${f.line}:${f.reason}`}>
+            <span className={`llm-badge llm-badge--${f.severity === "high" ? "no" : "unknown"}`}>
+              {f.severity}
+            </span>{" "}
+            <code>
+              {f.file}
+              {f.line ? `:${f.line}` : ""}
+            </code>{" "}
+            {f.reason}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
 }
 
 /** Where a task came from, how it's going, and what the verification gate said. */
@@ -53,7 +105,11 @@ export function TaskSummary({ task }: { task: TaskInfo }) {
           </a>
         )}
         <span className="composer__spacer" />
-        {gate ? (
+        {gate?.verdict === "passed" && task.state === "working" ? (
+          <span className="llm-badge llm-badge--unknown">
+            Checking the review…
+          </span>
+        ) : gate ? (
           <span
             className={`llm-badge llm-badge--${GATE_LABEL[gate.verdict].tone}`}
           >
@@ -105,6 +161,16 @@ export function TaskSummary({ task }: { task: TaskInfo }) {
           ⚠ {w}.{w.startsWith("Flaky") ? "" : " Review the test changes before publishing."}
         </p>
       ))}
+      {gate?.risks?.map((r) => (
+        <p key={`${r.kind}:${r.path}`} className="task-card__warning">
+          ⚠ {r.message}:{" "}
+          <code>
+            {r.path}
+            {r.line ? `:${r.line}` : ""}
+          </code>
+        </p>
+      ))}
+      {gate?.review && <ReviewResult review={gate.review} />}
     </div>
   );
 }

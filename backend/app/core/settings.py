@@ -74,6 +74,8 @@ class MpmSettings(BaseSettings):
     sandbox_idle_minutes: int = 10
     # After a session goes idle, ask the fast model for lessons worth saving in the repo's memory file.
     memory_reflection: bool = True
+    # After a task's tests pass, a second model call with a fresh context checks the change against the ticket.
+    task_review: bool = True
     # The address people use to open MPM (e.g. https://mpm.example.com); used for links in pull requests.
     public_url: str | None = None
 

@@ -48,6 +48,7 @@ def _prepare_env(root: Path, sandbox: str) -> None:
         "MPM_AUTO_MIGRATE": "true",
         "MPM_SANDBOX_DRIVER": sandbox,
         "MPM_MEMORY_REFLECTION": "false",
+        "MPM_TASK_REVIEW": "false",
     })  # fmt: skip
     for name in ("MPM_REDIS_URL", "MPM_MASTER_KEY"):
         os.environ.pop(name, None)

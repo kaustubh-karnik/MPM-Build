@@ -60,7 +60,8 @@ A self-hosted coding agent. Connect any LLM, point it at your repositories, and 
 - A test that passed and now fails, or tests that **stop running**, send the evidence back for up to two recovery rounds
 - A pass is confirmed in a **second, clean sandbox**, so an undeclared dependency can't slip through
 - The changed tests also run on the **original code**: if none fails there, the fix is marked **not proven**
-- Deleted tests and lost assertions are flagged for review
+- A **reviewer with a fresh context** checks the diff against the ticket. It can send the task back once, but never overrules the tests
+- Risky lines (secrets, disabled certificate or access checks, CI edits) and weakened tests are flagged for review
 
 </td>
 <td width="50%" valign="top">
@@ -370,6 +371,7 @@ In every mode, dangerous commands (`rm -rf /`, `git push --force`, `curl … | s
 | `MPM_SANDBOX_DRIVER`, `MPM_SANDBOX_IMAGE`, `MPM_SANDBOX_CPUS`, `MPM_SANDBOX_MEMORY_MB` | ➖ | Where and how agent commands run |
 | `MPM_SANDBOX_IDLE_MINUTES` | ➖ | Stop idle sessions' sandboxes after this long (default 10; 0 never) |
 | `MPM_MEMORY_REFLECTION` | ➖ | Memory suggestions after sessions (on by default) |
+| `MPM_TASK_REVIEW` | ➖ | The reviewer for finished tasks (on by default) |
 | `MPM_PUBLIC_URL` | ➖ | Address of this MPM, used for links in pull requests |
 | `MPM_WEB_PORT`, `MPM_WEB_BIND`, `MPM_API_PORT`, `MPM_API_BIND` | ➖ | Ports and bind addresses (localhost by default) |
 | `MPM_DOMAIN`, `MPM_COOKIE_SECURE` | ➖ | HTTPS with the `caddy` profile |
@@ -450,7 +452,7 @@ make benchmark-export PROJECT=<project> NAME="<run name>"      # snapshot a proj
 - [x] **Benchmarks:** exported snapshots with digests and step-by-step replay
 - [ ] **GitHub App** auth with per-repo installs and short-lived tokens
 - [ ] **Webhooks** for PR comments and issue labels, and tasks that start from labelled issues or JQL
-- [ ] An **evaluator subagent** that reviews the diff before delivery, on top of the gate
+- [x] An **independent reviewer** that checks the diff against the ticket, on top of the gate
 - [ ] **Context reset** with a structured handoff for very long tasks, chosen per model
 - [ ] **Allowed paths:** a gate check that the diff stays inside them
 

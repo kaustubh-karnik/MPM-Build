@@ -40,6 +40,8 @@ export interface ProjectSettings {
   instructions?: string;
   /** Confirm a pass in a clean environment. Unset: wherever the project's tests can run there. */
   clean_verify?: boolean;
+  /** Review finished tasks against the ticket; on unless false. */
+  review?: boolean;
   memory_dir?: string;
   memory_suggestions?: boolean;
   /** Model calls per run before it pauses (default 60 in chat, 200 for tasks). */
@@ -148,6 +150,26 @@ export interface GateInfo {
   clean?: { status: "passed" | "failed" | "skipped" | "unavailable"; reason: string; after: TestRunSummary | null } | null;
   /** Whether a test fails on the original code and passes with the change. */
   proof?: { level: ProofLevel; reason: string; tests: string[] } | null;
+  /** Lines a person should look at: certificate checks off, secrets, CI changes… */
+  risks?: RiskyChange[] | null;
+  review?: TaskReview | null;
+}
+
+export interface RiskyChange {
+  kind: string;
+  path: string;
+  line: number | null;
+  message: string;
+}
+
+export interface TaskReview {
+  status: "done" | "unavailable";
+  reason?: string;
+  requirements: { requirement: string; status: "met" | "not_met" | "unclear"; reason: string }[];
+  findings: { severity: "high" | "medium" | "low"; file: string; line: number | null; reason: string }[];
+  dropped: number;
+  /** The agent got the findings and left the code as it is. */
+  declined?: boolean;
 }
 
 export type ProofLevel = "proven" | "weak" | "unproven" | "unknown" | "not_applicable";
@@ -840,6 +862,8 @@ export function describeTool(item: { name: string; args: Record<string, unknown>
       return `Run tests${a.target ? ` ${str(a.target)}` : ""}${a.command ? `: ${str(a.command)}` : ""}`;
     case "setup":
       return `Prepare environment: ${str(a.command)}`;
+    case "review":
+      return "Review the change against the ticket";
     case "find_relevant_files":
       return `Find files for "${str(a.query).slice(0, 80)}"`;
     case "git_status":

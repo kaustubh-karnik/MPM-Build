@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
 
-from app.agent import gitops, store
+from app.agent import gitops, reviewer, risks, store
 from app.agent.events import append_event
 from app.core.settings import get_mpm_settings
 from app.db.models import AgentEvent, AgentMessage, AgentSession, LlmModel, utcnow
@@ -122,10 +123,11 @@ def _status_porcelain(worktree: Path) -> str:
 
 
 def changes(info: dict[str, Any]) -> list[dict]:
-    """Files changed since the session started, committed or not."""
+    """Files changed since the session started, committed or not. Also notes the risky ones in `info["risks"]`."""
     worktree = info["worktree"]
     tree = gitops.snapshot_tree(worktree)
     files = gitops.parse_diff(gitops.diff_text(worktree, info["base_commit"], tree))
+    info["risks"] = risks.risky_changes(files)  # from the diff as it is now: also for chats, and edits after the gate
     return [{"path": f.path, "status": f.status, "additions": f.additions, "deletions": f.deletions} for f in files]
 
 
@@ -165,6 +167,30 @@ def _tests_section(info: dict[str, Any]) -> str:
     return "No tests were run in this session."
 
 
+def _plain(text: str) -> str:
+    """A model's words in a pull request: no @mentions, and no "Fixes #1" that would close an issue."""
+    return re.sub(r"(?<=#)(?=\d)", "\u200b", text.replace("@", "@\u200b"))
+
+
+def _review_section(info: dict[str, Any]) -> str:
+    review = ((info["task"] or {}).get("gate") or {}).get("review")
+    lines = []
+    if review:
+        lines.append(_plain(reviewer.headline(review)))
+        if review.get("declined"):
+            lines.append("The agent was asked about these points and left the code as it is.")
+        marks = {"met": "x", "not_met": " ", "unclear": " "}
+        notes = {"met": "", "not_met": "**Not met:** ", "unclear": "**Unclear:** "}
+        lines.append("\n".join(
+            f"- [{marks[r['status']]}] {notes[r['status']]}{_plain(r['requirement'])}" + (f" — {_plain(r['reason'])}" if r["status"] != "met" and r["reason"] else "")
+            for r in review["requirements"]
+        ))  # fmt: skip
+        lines.append("\n".join(f"- **{f['severity']}** `{f['file']}{':' + str(f['line']) if f.get('line') else ''}`: {_plain(f['reason'])}" for f in review["findings"]))
+    if info.get("risks"):
+        lines.append("**Look at these before merging:**\n" + "\n".join(f"- {risks.describe(r)}" for r in info["risks"]))
+    return "\n\n".join(line for line in lines if line)
+
+
 def _source_section(info: dict[str, Any]) -> tuple[str, str]:
     """(line for the body, closing keyword line) for the task's source."""
     source = (info["task"] or {}).get("source") or {}
@@ -192,6 +218,7 @@ def build_body(info: dict[str, Any], files: list[dict]) -> str:
         *([source_line] if source_line else []),
         "## Changes", "\n".join(file_lines) or "(no file changes)",
         "## Tests", _tests_section(info),
+        *(["## Review", review] if (review := _review_section(info)) else []),
         "## Details", " · ".join(d for d in details if d),
         *([closes] if closes else []),
         f"\n<sub>Opened with MPM. Review the diff and the test evidence before merging.</sub>\n{MPM_MARKER}",
@@ -247,6 +274,11 @@ async def preview(session_id: str) -> dict[str, Any]:
         warnings.append(f"Verification {gate.get('verdict')}: {gate.get('reason') or ''}".strip())
     elif (gate.get("proof") or {}).get("level") in ("weak", "unproven"):
         warnings.append(gate["proof"]["reason"])
+    if problems_found := reviewer.blocking(gate.get("review")):
+        warnings.append("The reviewer still objects. " + " ".join(problems_found))
+    elif (gate.get("review") or {}).get("status") == "unavailable":
+        warnings.append(reviewer.headline(gate["review"]))
+    warnings += [risks.describe(r) for r in info["risks"]]
     delivery = info["delivery"]
     existing = bool(delivery.get("prNumber"))
     return {

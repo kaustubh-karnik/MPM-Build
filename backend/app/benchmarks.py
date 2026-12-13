@@ -50,7 +50,7 @@ MAX_TOOL_OUTPUT_CHARS = 30_000
 _MERGEABLE = {"assistant.delta", "reasoning.delta"}
 _UNFINISHED = {"queued", "running"}
 # Pseudo-tools MPM runs itself; they are not the agent's tool calls.
-_HARNESS_TOOLS = {"setup", "verify"}
+_HARNESS_TOOLS = {"setup", "verify", "review"}
 
 
 class BenchmarkError(Exception):

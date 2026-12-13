@@ -24,6 +24,7 @@ export function ProjectSettingsPanel({
   const [mode, setMode] = useState<Mode>(project.defaultMode);
   const [testCommand, setTestCommand] = useState(s.test_command ?? "");
   const [setupCommand, setSetupCommand] = useState(s.setup_command ?? "");
+  const [review, setReview] = useState(s.review === false ? "off" : "on");
   const [cleanVerify, setCleanVerify] = useState(s.clean_verify === undefined ? "auto" : s.clean_verify ? "on" : "off");
   const [image, setImage] = useState(s.sandbox_image ?? "");
   const [services, setServices] = useState<ServiceRow[]>(() => toServiceRows(s.services));
@@ -65,6 +66,7 @@ export function ProjectSettingsPanel({
           setup_command: setupCommand || undefined,
           sandbox_image: image || undefined,
           services: fromServiceRows(services),
+          review: review === "on" ? undefined : false,
           clean_verify: cleanVerify === "auto" ? undefined : cleanVerify === "on",
           network,
           instructions: instructions || undefined,
@@ -170,6 +172,13 @@ export function ProjectSettingsPanel({
             <option value="auto">When the tests can run there (default)</option>
             <option value="on">Always</option>
             <option value="off">Never</option>
+          </select>
+        </label>
+        <label className="auth-label">
+          Review finished tasks against the ticket (a second model call; can send the task back once)
+          <select className="auth-input" value={review} onChange={(e) => setReview(e.target.value)}>
+            <option value="on">On (default)</option>
+            <option value="off">Off</option>
           </select>
         </label>
         <div className="drawer__row">

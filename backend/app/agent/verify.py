@@ -34,7 +34,7 @@ OUTPUT_TAIL_CHARS = 4000
 _ASSERT_RE = re.compile(r"\b(assert|expect\(|assertEqual|assertTrue|assertRaises|should\.|t\.Error|require\.)")
 
 
-def _is_test_path(path: str) -> bool:
+def is_test_path(path: str) -> bool:
     name = path.rsplit("/", 1)[-1].lower()
     lowered = f"/{path.lower()}"
     return (
@@ -81,7 +81,7 @@ def weakened_tests(diff_files: list[Any]) -> list[str]:
     notes = []
     for f in diff_files:
         path = get(f, "path")
-        if not path or not _is_test_path(path):
+        if not path or not is_test_path(path):
             continue
         if get(f, "status") == "deleted":
             notes.append(f"{path} was deleted")
@@ -209,7 +209,7 @@ def evaluate_clean(baseline: dict | None, clean: dict, *, changed: int, command:
 
 def split_changes(files: list[Any]) -> tuple[list[Any], list[Any]]:
     """(changed tests that still exist, everything else)"""
-    tests = [f for f in files if _is_test_path(f.path) and f.status != "deleted"]
+    tests = [f for f in files if is_test_path(f.path) and f.status != "deleted"]
     return tests, [f for f in files if f not in tests]
 
 

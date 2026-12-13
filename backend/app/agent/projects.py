@@ -13,7 +13,7 @@ from app.core.settings import get_mpm_settings
 
 PROJECT_SETTING_KEYS = {
     "setup_command", "test_command", "sandbox_image", "services", "network", "env", "permission_rules", "instructions",
-    "clean_verify", "memory_dir", "memory_suggestions", "max_steps", "task_budget_usd",
+    "clean_verify", "review", "memory_dir", "memory_suggestions", "max_steps", "task_budget_usd",
 }  # fmt: skip
 MAX_STEPS_RANGE = (10, 1000)
 _GIT_URL = re.compile(r"^(https?://[^\s]+|ssh://[^\s]+|git@[\w.-]+:[^\s]+)$")
@@ -151,6 +151,8 @@ def clean_settings(raw: dict[str, Any]) -> dict[str, Any]:
         out["memory_suggestions"] = bool(raw["memory_suggestions"])
     if raw.get("clean_verify") is not None:  # unset: wherever the tests can run without help (see verify.clean_check_skipped)
         out["clean_verify"] = bool(raw["clean_verify"])
+    if raw.get("review") is not None:  # unset: on
+        out["review"] = bool(raw["review"])
     for key in ("setup_command", "test_command", "sandbox_image", "instructions"):
         if key in raw and raw[key] is not None:
             value = str(raw[key]).strip()

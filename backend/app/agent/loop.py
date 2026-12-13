@@ -20,7 +20,7 @@ from dataclasses import dataclass
 import httpx
 
 from app.agent import context as ctx_mod
-from app.agent import gitops, repo_memory, store, verify
+from app.agent import gitops, repo_memory, reviewer, risks, store, verify
 from app.agent.cleanroom import Room, clean_room
 from app.agent.events import EventSink, last_event_id
 from app.agent.permissions import decide
@@ -146,7 +146,10 @@ class Agent:
                     if await self.verify_task():
                         continue  # the gate failed and handed the evidence back: another round
                     gate = (self.info.task or {}).get("gate") or {}
-                    return await self.finish("idle", f"Verification {gate.get('verdict')}: {gate.get('reason')}" if gate else None)
+                    detail = f"Verification {gate.get('verdict')}: {gate.get('reason')}" if gate else None
+                    if gate.get("review"):
+                        detail += f" {reviewer.headline(gate['review'])}"
+                    return await self.finish("idle", detail)
                 return await self.finish("idle", None)
 
     async def finish(self, status: str, detail: str | None) -> None:
@@ -380,6 +383,13 @@ class Agent:
         """The gate. True when it failed and the agent should try again (the evidence is already in its context)."""
         task = self.info.task = dict(self.info.task or {})
         rounds = int(task.get("rounds") or 0)
+        tree = await asyncio.to_thread(gitops.snapshot_tree, self.info.worktree)
+        if task.pop("reviewedTree", None) == tree:
+            # The agent looked at the reviewer's points and left the code as it is: the last results still hold.
+            task["gate"] = {**task["gate"], "review": {**task["gate"]["review"], "declined": True}}
+            task["state"] = "done"
+            await self._save_task()
+            return False
         files = await asyncio.to_thread(self._diff_files)
         command = self._test_command()
         after, output = (None, "")
@@ -396,6 +406,7 @@ class Agent:
         if gate["verdict"] == "passed" or (gate["verdict"] == "failed" and self.info.project_settings.get("services")):
             gate, output = await self._confirm(gate, files, command, output, rounds + 1)
         gate["warnings"] = [*verify.weakened_tests(files), *(gate.get("warnings") or [])]
+        gate["risks"] = risks.risky_changes(files)
         task["gate"] = gate
         if gate.get("retry") and rounds < verify.MAX_RECOVERY_ROUNDS and not await self.cancelled():
             task["rounds"] = rounds + 1
@@ -404,9 +415,65 @@ class Agent:
             await self.sink.emit("notice", {"text": f"Verification failed ({gate['reason']}). Sending the evidence back to the agent (round {rounds + 1} of {verify.MAX_RECOVERY_ROUNDS})."})
             await asyncio.to_thread(store.add_message, self.info.id, "user", verify.recovery_message(gate, (gate.get("clean") or {}).get("after") or after or {}, output, rounds + 1))
             return True
+        gate["review"] = await self._review(gate, files, rounds + 1)
+        problems = reviewer.blocking(gate["review"])
+        if problems and not task.get("reviewRounds") and not self._over_budget() and not await self.cancelled():
+            task["reviewRounds"] = 1  # once per task: a reviewer that is wrong must not keep the agent busy
+            task["reviewedTree"] = tree
+            task["state"] = "working"
+            await self._save_task()
+            await self.sink.emit("notice", {"text": f"The tests pass, but the reviewer found {len(problems)} problem(s). Sending them to the agent, once."})
+            await asyncio.to_thread(store.add_message, self.info.id, "user", reviewer.feedback_message(problems))
+            return True
         task["state"] = "done"
         await self._save_task()
         return False
+
+    def _over_budget(self) -> bool:
+        return self.info.budget_usd is not None and self.info.cost_usd >= self.info.budget_usd
+
+    async def _review(self, gate: dict, files: list, attempt: int) -> dict | None:
+        """A second opinion on a change that the tests accept (or can't judge). None where there is nothing to review."""
+        if gate["verdict"] not in ("passed", "unverified"):
+            return None
+        if not get_mpm_settings().task_review or self.info.project_settings.get("review") is False:
+            return None
+        if self._over_budget():
+            return reviewer.not_reviewed("The task's budget is used up.")
+        call_id = f"review-{attempt}-{int((self.info.task or {}).get('reviewRounds') or 0) + 1}"
+        await self.sink.emit("tool.start", {"callId": call_id, "name": "review", "arguments": {}})
+        ctx = ToolContext(
+            session_id=self.info.id, worktree=self.info.worktree, base_commit=self.info.base_commit,
+            project_settings=self.info.project_settings, project_profile=self.info.project_profile,
+            sandbox=self.sandbox, emit=self.sink.emit, cancelled=self.cancelled, call_id=call_id,
+        )  # fmt: skip
+        try:
+            rows = await asyncio.to_thread(store.messages_for, self.info.id, include_compacted=True)
+            first = next((r.content for r in rows if r.role == "user"), "") or ""
+            # What the user said later counts too; MPM's own notes (which start with a tag) don't.
+            later = [w for w in ctx_mod.verbatim_user_messages(rows) if w != first.strip()]
+            diff = await asyncio.to_thread(gitops.diff_text, self.info.worktree, self.info.base_commit)
+            review, stats = await asyncio.wait_for(
+                reviewer.run(
+                    ctx, ticket="\n\n".join([first, *later]), diff=diff, files=files, gate=gate,
+                    baseline=(self.info.task or {}).get("baseline"), risky=gate.get("risks") or [], session_model=self.info.model_ref,
+                ), reviewer.TIMEOUT_SECONDS,
+            )  # fmt: skip
+            self.info.cost_usd = (self.info.cost_usd or 0.0) + stats["costUsd"]
+            if await self.cancelled():
+                review = reviewer.not_reviewed("Stopped by the user.")
+        except TimeoutError:
+            review = reviewer.not_reviewed("The reviewer took too long.")
+        except Exception as exc:  # noqa: BLE001 - the tests have already decided; a broken reviewer must not undo that
+            log.warning("review failed for session %s", self.info.id, exc_info=True)
+            review = reviewer.not_reviewed(str(exc) if isinstance(exc, LlmError) else f"{type(exc).__name__}: {exc}"[:300])
+        problems = reviewer.blocking(review)
+        await self.sink.emit(
+            "tool.result",
+            {"callId": call_id, "name": "review", "ok": review["status"] == "done" and not problems, "summary": reviewer.summary(review),
+             "content": reviewer.as_text(review)},
+        )  # fmt: skip
+        return review
 
     async def _confirm(self, gate: dict, files: list, command: str, output: str, attempt: int) -> tuple[dict, str]:
         """The tests pass where the agent worked. Do they in a clean environment, and does a test prove the fix?"""

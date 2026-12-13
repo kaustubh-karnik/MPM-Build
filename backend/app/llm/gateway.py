@@ -2,7 +2,7 @@
 
     result = await gateway.chat(ChatRequest(messages=[...], tools=[...]), role="main", purpose="agent")
 
-- Resolves a role ("main", "fast") to its model chain, or uses one explicit model.
+- Resolves a role ("main", "fast", "reviewer") to its model chain, or uses one explicit model.
 - Retries transient failures (rate limit, timeout, 5xx, connection) with backoff,
   then falls back to the next model in the chain for anything it can't fix by retrying.
 - Streams through `on_event` when given. Once text has been streamed to the user,
@@ -97,8 +97,8 @@ def load_targets(*, role: str | None = None, model_ref: str | None = None) -> li
             entries = [entry] if entry else []
         else:
             entries = resolve_role_chain(db, role or "main")
-            if not entries and role == "fast":
-                entries = resolve_role_chain(db, "main")  # no cheap model set: use the main chain
+            if not entries and role in ("fast", "reviewer"):
+                entries = resolve_role_chain(db, "main")  # no model of its own: use the main chain
         return [
             Target(
                 model_ref=e.model.id,

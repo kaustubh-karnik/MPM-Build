@@ -22,6 +22,7 @@ def _private_data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("MPM_DATA_DIR", str(tmp_path / "mpm-data"))
     # Scripted models answer a fixed sequence; tests that want post-session reflection turn it on.
     monkeypatch.setenv("MPM_MEMORY_REFLECTION", "false")
+    monkeypatch.setenv("MPM_TASK_REVIEW", "false")  # likewise
     reset_mpm_settings_cache()
     yield
     reset_mpm_settings_cache()

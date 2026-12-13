@@ -12,7 +12,7 @@ from app.db.models import LlmModel, LlmProvider, LlmRoleAssignment
 from app.llm.adapters.base import DEFAULT_TIMEOUT_SECONDS, DiscoveredModel, Endpoint
 from app.llm.presets import get_preset
 
-ROLES = ("main", "fast")
+ROLES = ("main", "fast", "reviewer")
 MAX_CHAIN_LENGTH = 5
 
 

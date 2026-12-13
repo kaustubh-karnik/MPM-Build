@@ -43,9 +43,9 @@ The header is scoped to `https://<host>/` of the connected account (`integration
   - the agent's final summary;
   - the source ticket (if it's a task);
   - the changed files;
-  - test evidence: the gate's verdict, baseline vs after, the clean environment and the proof when it's a task, otherwise the last `run_tests` result;
+  - test evidence: the gate's verdict, baseline vs after, the clean environment, the proof and the review when it's a task, otherwise the last `run_tests` result;
   - the model, tokens and cost.
-- **Problems** that block publishing (no GitHub remote, not connected, no changes, the agent still running) and **warnings** that don't (the gate didn't pass, or no test proves the fix).
+- **Problems** that block publishing (no GitHub remote, not connected, no changes, the agent still running) and **warnings** that don't (the gate didn't pass, no test proves the fix, the reviewer objects, or the diff has risky changes).
 
 `POST /api/sessions/{id}/publish` with `{title, body, commitMessage, draft}`:
 
@@ -137,9 +137,19 @@ The project setting **Confirm finished tasks in a clean environment** (`clean_ve
 
    Known limit: if the tests run compiled output that only the setup command builds, they still run the fixed code in this step, so a good test can show as "unproven".
 
-6. **Recovery.** On a retryable failure the gate appends `<verification-failed round=n>`: the reason, the failing tests and the tail of the output, with "don't skip or weaken tests". Then the loop continues, for up to two rounds (`MAX_RECOVERY_ROUNDS`). LLM errors use the gateway's fallback chain; infrastructure failures stop with the reason; the budget cap and step limit still apply.
+6. **Risky changes.** Pattern checks on the diff (`risks.py`) point out lines a person should look at: certificate checks turned off, hard-coded secrets, shell commands and `eval`, unescaped HTML, removed or disabled access checks, skipped tests, install scripts and CI changes. They are warnings on the task card, in the publish preview and in the pull request, also for chat sessions. They never change the verdict, and a secret is never quoted. No warning doesn't mean the change is safe.
 
-7. The session ends `idle` with "Verification <verdict>: <reason>". The session card shows the verdict, baseline vs after, the clean environment, the proof, the number of rounds and any warnings. The user reviews the diff and publishes.
+7. **Reviewer.** When the tests pass (or the project has no test command), a model with a fresh context checks the change (`reviewer.py`). It gets the ticket, the diff and the test results, and can read the repository. It doesn't see the agent's reasoning or run anything. It marks each requirement of the ticket as met, not met or unclear, and lists defects.
+
+   - A finding must quote code that exists in that file, or it is dropped.
+   - An unmet requirement or a high finding sends the task back to the agent **once**. The tests then run again, and so does the reviewer. If the agent disagrees and changes nothing, the card says so.
+   - The reviewer can't change the verdict. If it fails, the card says "Not reviewed" and the task goes on.
+
+   It uses the models of the **Reviewer** role (Settings → Models), or the task's own model when that is empty. A different model catches more. Its cost counts towards the task's budget. Turn it off per project in the settings (`review`), or everywhere with `MPM_TASK_REVIEW=false`.
+
+8. **Recovery.** On a retryable failure the gate appends `<verification-failed round=n>`: the reason, the failing tests and the tail of the output, with "don't skip or weaken tests". Then the loop continues, for up to two rounds (`MAX_RECOVERY_ROUNDS`). LLM errors use the gateway's fallback chain; infrastructure failures stop with the reason; the budget cap and step limit still apply.
+
+9. The session ends `idle` with "Verification <verdict>: <reason>". The session card shows the verdict, baseline vs after, the clean environment, the proof, the review, the number of rounds and any warnings. The user reviews the diff and publishes.
 
 ## UI
 
