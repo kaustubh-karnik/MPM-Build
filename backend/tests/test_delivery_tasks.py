@@ -354,3 +354,36 @@ def test_git_env_is_only_sent_to_the_connected_host(agent_client, github):
     assert store.git_env_for("https://evil.example/acme/shop.git") == {}
     assert store.git_env_for("git@github.com:acme/shop.git") == {}
     assert store.git_env_for("http://github.com/acme/shop.git") == {}
+
+
+def test_queued_task_starts_once_when_two_processes_pick_it(agent_client, fake, shop_repo, monkeypatch):
+    """The worker (a task just ended) and the API (one was just added) may start the queue at the same moment."""
+    import threading
+    import time
+
+    from app.agent import tasks
+    from app.db.models import AgentSession, TaskQueueItem
+    from app.db.session import session_scope
+
+    project = make_project(agent_client, shop_repo)
+    with session_scope() as db:
+        items = [TaskQueueItem(project_id=project["id"], title=t, prompt=t, source={"kind": "manual"}, status="queued") for t in ("a", "b")]
+        db.add_all(items)
+        db.flush()
+        first, second = (i.id for i in items)
+    create = tasks.create_session
+
+    def slow_create(*args, **kwargs):  # making the worktree takes seconds in a real repository
+        time.sleep(0.5)
+        return create(*args, **kwargs)
+
+    monkeypatch.setattr(tasks, "create_session", slow_create)
+    started: list[str | None] = []
+    threads = [threading.Thread(target=lambda i=i: started.append(tasks.start_item(i))) for i in (first, first, second)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    with session_scope() as db:
+        assert db.query(AgentSession).filter_by(project_id=project["id"]).count() == 1, "one task at a time, and no task twice"
+    assert sum(1 for s in started if s) == 1

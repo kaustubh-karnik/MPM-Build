@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -135,13 +136,22 @@ def task_budget(item_budget: float | None, settings: dict | None) -> float | Non
     return DEFAULT_TASK_BUDGET_USD
 
 
+_start_lock = threading.Lock()  # for SQLite, which has no row locks but is only used by a single process
+
+
 def start_item(item_id: str) -> str | None:
     """Turn a queued item into a running task session (worktree from the latest base). Returns the session id."""
-    with session_scope() as db:
+    with _start_lock, session_scope() as db:
+        # The worker (a task just ended) and the API (one was just added) can both get here for the same project.
+        # Whoever comes second waits for the project's row, then sees what the first one did. Not a plain FOR UPDATE:
+        # that would also block new chat sessions, which only reference the row.
+        project = db.scalar(
+            select(Project).join(TaskQueueItem, TaskQueueItem.project_id == Project.id).where(TaskQueueItem.id == item_id)
+            .with_for_update(key_share=True, of=Project)
+        )  # fmt: skip
         item = db.get(TaskQueueItem, item_id)
-        if item is None or item.status != "queued":
+        if project is None or item is None or item.status != "queued" or _busy(db, project.id):
             return None
-        project = db.get(Project, item.project_id)
         try:
             # Nobody watches a task: unless the user chose a mode, commands run without approval (in the sandbox).
             mode = item.mode or ("auto" if project.default_mode in ("plan", "review") else project.default_mode)
@@ -263,7 +273,7 @@ def task_out(task: dict | None) -> dict | None:
     gate = task.get("gate") or {}
     return {
         "source": task.get("source"), "state": task.get("state"), "rounds": task.get("rounds", 0),
-        "baseline": _run_out(task.get("baseline")), "gate": {**{k: gate.get(k) for k in ("verdict", "reason", "fixed", "newFailures", "warnings", "proof")},
+        "baseline": _run_out(task.get("baseline")), "gate": {**{k: gate.get(k) for k in ("verdict", "reason", "fixed", "newFailures", "warnings", "proof", "risks", "review")},
         "clean": {**gate["clean"], "after": _run_out(gate["clean"].get("after"))} if gate.get("clean") else None,
         "after": _run_out(gate.get("after"))} if gate else None,
     }  # fmt: skip
