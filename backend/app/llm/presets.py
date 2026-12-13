@@ -77,7 +77,6 @@ def presets() -> list[Preset]:
             kind="openai",
             base_url="https://generativelanguage.googleapis.com/v1beta/openai",
             strip_model_prefix="models/",
-            stream_usage=False,
             key_hint="AIza...",
             docs_url="https://aistudio.google.com/apikey",
         ),

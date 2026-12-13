@@ -95,6 +95,35 @@ def test_openai_stream_assembles_text_tool_calls_and_usage(fake):
     assert fake.requests[0][1]["stream_options"] == {"include_usage": True}
 
 
+def test_gemini_is_asked_for_usage_and_its_thinking_counts_as_output(fake):
+    """As Gemini sends it: usage on every chunk, so far; thinking only in the total."""
+    from app.llm.presets import get_preset
+
+    assert get_preset("gemini").stream_usage
+    events = [
+        (None, {"choices": [{"index": 0, "delta": {"content": "Yes"}}], "usage": {"prompt_tokens": 17, "completion_tokens": 0, "total_tokens": 700}}),
+        (None, {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 17, "completion_tokens": 1, "total_tokens": 825}}),
+        (None, "[DONE]"),
+    ]
+    fake.on("POST", "/chat/completions", lambda _r, _b: httpx.Response(200, content=sse(events)))
+    done = run(collect(openai_compat.stream(OPENAI, "m", ChatRequest(messages=[Message.user("hi")]))))[-1].result
+    assert (done.usage.input_tokens, done.usage.output_tokens) == (17, 808)
+
+
+@pytest.mark.parametrize(("data", "expected"), [
+    ({"prompt_tokens": 40, "completion_tokens": 9, "total_tokens": 49}, (40, 9)),
+    ({"prompt_tokens": 40, "completion_tokens": 9}, (40, 9)),  # no total
+    ({"prompt_tokens": 40, "completion_tokens": 9, "total_tokens": 20}, (40, 9)),  # a total that makes no sense
+])  # fmt: skip
+def test_usage_of_other_providers_is_unchanged(data, expected):
+    usage = openai_compat._usage(data)
+    assert (usage.input_tokens, usage.output_tokens) == expected
+
+
+def test_empty_usage_does_not_replace_a_real_one():
+    assert openai_compat._usage({}) is None and openai_compat._usage(None) is None
+
+
 def test_openai_sends_tool_results_in_wire_format(fake):
     fake.json("POST", "/chat/completions", openai_reply("done"))
     call = ToolCall(id="c1", name="read_file", arguments={"path": "a.py"}, raw_arguments='{"path": "a.py"}')

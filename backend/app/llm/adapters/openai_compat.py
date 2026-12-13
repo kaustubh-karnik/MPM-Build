@@ -112,12 +112,15 @@ def _content_text(content: Any) -> str:
 
 
 def _usage(data: Any) -> Usage | None:
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or not data:
         return None
     details = data.get("prompt_tokens_details") or {}
+    prompt, completion = int(data.get("prompt_tokens") or 0), int(data.get("completion_tokens") or 0)
+    # Gemini leaves its thinking out of completion_tokens: it only shows in the total. It is billed as output.
+    completion = max(completion, int(data.get("total_tokens") or 0) - prompt)
     return Usage(
-        input_tokens=int(data.get("prompt_tokens") or 0),
-        output_tokens=int(data.get("completion_tokens") or 0),
+        input_tokens=prompt,
+        output_tokens=completion,
         cache_read_tokens=int(details.get("cached_tokens") or 0) if isinstance(details, dict) else 0,
     )
 
