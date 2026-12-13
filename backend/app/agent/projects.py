@@ -12,7 +12,7 @@ from app.agent.tools.shell import default_test_command
 from app.core.settings import get_mpm_settings
 
 PROJECT_SETTING_KEYS = {
-    "setup_command", "test_command", "sandbox_image", "network", "env", "permission_rules", "instructions",
+    "setup_command", "test_command", "sandbox_image", "services", "network", "env", "permission_rules", "instructions",
     "memory_dir", "memory_suggestions", "max_steps", "task_budget_usd",
 }  # fmt: skip
 MAX_STEPS_RANGE = (10, 1000)
@@ -175,6 +175,13 @@ def clean_settings(raw: dict[str, Any]) -> dict[str, Any]:
         if raw["network"] not in ("on", "off"):
             raise ProjectError("network must be 'on' or 'off'.")
         out["network"] = raw["network"]
+    if raw.get("services"):
+        from app.agent.services import ServiceConfigError, clean_services
+
+        try:
+            out["services"] = clean_services(raw["services"])
+        except ServiceConfigError as exc:
+            raise ProjectError(str(exc)) from exc
     if raw.get("env"):
         if not isinstance(raw["env"], dict):
             raise ProjectError("env must be an object of NAME: value.")

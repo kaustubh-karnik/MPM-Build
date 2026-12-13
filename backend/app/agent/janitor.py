@@ -2,6 +2,7 @@
 
 - Stops the sandbox of a session that has been idle for MPM_SANDBOX_IDLE_MINUTES. Stopping keeps
   the container (and whatever was installed in it); the session's next command starts it again.
+  The services next to it (databases) are stopped too and keep their data.
 - Removes sandboxes whose session no longer exists (deleted while Docker was unreachable, or
   left over from a database reset).
 
@@ -55,7 +56,7 @@ async def sweep_sandboxes() -> SweepResult:
     try:
         async with _docker_client() as client:
             response = await client.get(
-                "/containers/json", params={"all": "true", "filters": json.dumps({"label": ["mpm.role=sandbox"]})}
+                "/containers/json", params={"all": "true", "filters": json.dumps({"label": ["mpm.session"]})}
             )
             if response.status_code != 200:
                 log.warning("sandbox janitor: listing containers failed (HTTP %s)", response.status_code)
@@ -66,7 +67,7 @@ async def sweep_sandboxes() -> SweepResult:
             for container in containers:
                 session_id, container_id = container["Labels"]["mpm.session"], container["Id"]
                 if session_id not in sessions:
-                    await client.delete(f"/containers/{container_id}", params={"force": "true"})
+                    await client.delete(f"/containers/{container_id}", params={"force": "true", "v": "true"})
                     result.removed.append(container_id)
                     continue
                 status, updated_at = sessions[session_id]

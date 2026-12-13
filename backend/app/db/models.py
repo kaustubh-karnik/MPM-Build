@@ -193,7 +193,7 @@ class Project(Base):
     base_branch: Mapped[str] = mapped_column(String(300))
     # Default permission mode for new sessions: plan | review | auto | full_auto.
     default_mode: Mapped[str] = mapped_column(String(20), default="review")
-    # setup_command, test_command, sandbox_image, network (on|off), env (non-secret),
+    # setup_command, test_command, sandbox_image, services (app/agent/services.py), network (on|off), env (non-secret),
     # permission_rules [{tool, pattern, action}], instructions (extra system prompt).
     settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     profile: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # repo_profiler output (trimmed)

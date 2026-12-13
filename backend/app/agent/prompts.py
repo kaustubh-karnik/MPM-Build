@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.agent.repo_memory import load_instructions  # noqa: F401 - re-exported for sessions
+from app.agent.services import connection_env
 
 BASE = """You are MPM, an autonomous software engineer working inside a git repository.
 You fix bugs, implement changes, and run tests, using the tools provided. Work like a careful senior engineer:
@@ -47,6 +48,23 @@ def profile_summary(profile: dict, test_command: str | None) -> str:
     return "\n".join(lines) or "(not detected)"
 
 
+def environment_summary(services: list[dict], setup_failed: dict | None) -> str:
+    """What else runs next to the code. Values stay out: the names are enough to use them."""
+    text = ""
+    if services:
+        running = ", ".join(f"{s['name']} ({s['image']}) on localhost:{s['port']}" for s in services)
+        text += f"\nRunning services for tests: {running}."
+        names = sorted(connection_env(services))
+        if names:
+            text += f" Connection variables already set: {', '.join(names)}."
+    if setup_failed:
+        text += (
+            f"\nThe project's setup command failed ({setup_failed.get('how')}), so dependencies may be missing. "
+            f"That happened before you changed anything. End of its output:\n{setup_failed.get('output', '').strip()}"
+        )
+    return text
+
+
 TASK_RULES = (
     "# Autonomous task\n"
     "Nobody is watching this run. Don't use ask_user unless you truly cannot continue; make reasonable choices and "
@@ -68,6 +86,7 @@ def build_system_prompt(
     extra_instructions: str | None,
     tools_text: str | None = None,
     kind: str = "chat",
+    services: list[dict] | None = None,
 ) -> str:
     sandbox = (
         "Commands run in an isolated Linux container with the repository at the working directory. "
@@ -75,6 +94,7 @@ def build_system_prompt(
         if sandbox_kind == "docker"
         else "Commands run directly on the user's machine in the worktree (no container)."
     )
+    sandbox += environment_summary(services or [], context.get("setup_failed"))
     parts = [
         BASE,
         MODE_RULES.get(mode, MODE_RULES["review"]),

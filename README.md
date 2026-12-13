@@ -335,7 +335,7 @@ In every mode, dangerous commands (`rm -rf /`, `git push --force`, `curl … | s
 
 - **Add a project:** pick a folder under `/projects`, or clone a git URL (private GitHub repos work once GitHub is connected). MPM detects the languages and the test command.
 - **Sessions** work on a branch `mpm/<slug>-<id>` in their own worktree, with the chat and tool cards, Changes, Files, Terminal and Tests, and a checkpoint menu to rewind.
-- **Project settings:** test and setup commands, sandbox image, network on or off, environment variables (secret-looking names are rejected), permission rules, extra instructions and memory options.
+- **Project settings:** test and setup commands, sandbox image, [services for tests](docs/environments.md) (Postgres, MySQL, Redis, MongoDB or any image), network on or off, environment variables (secret-looking names are rejected), permission rules, extra instructions and memory options.
 - **Long sessions:** old tool output is cleared first (it's saved, and the agent can read it back), then older turns are summarised. The header shows context use and the prompt-cache hit rate.
 
 </details>
@@ -379,7 +379,8 @@ In every mode, dangerous commands (`rm -rf /`, `git push --force`, `curl … | s
 |---|---|
 | **Login** | Always required. The first visit creates the admin account |
 | **Secrets** | LLM keys and GitHub and Jira tokens are encrypted with `MPM_MASTER_KEY`. The API never returns them, and they never appear in the sandbox's environment or in a prompt |
-| **Sandbox** | UID 1000, all capabilities dropped, CPU and memory limits, optional network. It sees **only its own worktree** (read-write) and the repository's `.git` (read-only): not your checkout, your other repos or other sessions |
+| **Sandbox** | UID 1000, all capabilities dropped, CPU and memory limits, optional network. It sees **only its own worktree** (read-write) and the repository's `.git` (read-only): not your checkout, your other repos or other sessions. Sandboxes can't reach each other over the network |
+| **Approvals** | A convenience, not a boundary: running tests already runs code the agent wrote. The sandbox is the boundary. "Always allow" covers that exact command only |
 | **Docker** | The api and worker use a socket proxy limited to containers and exec. The sandbox can't reach it |
 | **Git** | Commits go through the agent's `git_commit` tool, run in the worker with hooks and `core.fsmonitor` disabled, against a git dir the worker recorded itself |
 | **Health** | `GET /healthz` (process up), `GET /readyz` (database and Redis reachable), `GET /api/system/status` (signed in; includes the worker heartbeat) |

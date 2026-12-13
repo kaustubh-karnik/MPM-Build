@@ -153,6 +153,8 @@ jobs:
 
           asyncio.run(main())
           PY
+      - name: Project services work, survive a sandbox restart, and stay private to their session
+        run: docker compose exec -T worker python - < backend/tests/smoke/services_smoke.py
       - name: Logs on failure
         if: failure()
         run: docker compose logs --tail=200

@@ -334,7 +334,7 @@ def test_docker_sandbox_replaces_container_with_old_mount_layout(tmp_path):
 
     sb.set_docker_transport_override(httpx.MockTransport(handle))
     try:
-        box = sb.DockerSandbox(sb.SandboxSpec(session_id="sessabc", image="i"), container_id="old")
+        box = sb.DockerSandbox(sb.SandboxSpec(session_id="sessabc", image="mpm-sandbox:latest"), container_id="old")
         assert asyncio.run(box.ensure_started()) == "new"
     finally:
         sb.set_docker_transport_override(None)

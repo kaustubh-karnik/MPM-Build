@@ -48,7 +48,7 @@ def test_on_created_runs_only_when_a_container_is_created():
     async def on_created(container_id: str) -> None:
         created.append(container_id)
 
-    box = sb.DockerSandbox(sb.SandboxSpec(session_id="sessabc", image="i"), container_id="gone")
+    box = sb.DockerSandbox(sb.SandboxSpec(session_id="sessabc", image="mpm-sandbox:latest"), container_id="gone")
     box.on_created = on_created
     assert asyncio.run(box.ensure_started()) == "fresh"
     assert created == ["fresh"]
@@ -56,7 +56,8 @@ def test_on_created_runs_only_when_a_container_is_created():
     def existing(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/containers/fresh/json":
             return httpx.Response(200, json={"Id": "fresh", "State": {"Running": False},
-                                             "Config": {"Labels": {"mpm.layout": sb.SANDBOX_LAYOUT}}})  # fmt: skip
+                                             "Config": {"Labels": {"mpm.layout": sb.SANDBOX_LAYOUT,
+                                                                   "mpm.env": box.spec.fingerprint()}}})  # fmt: skip
         if request.url.path == "/containers/fresh/start":
             return httpx.Response(204)
         return httpx.Response(500)
@@ -180,7 +181,7 @@ def _janitor_docker(containers: list[tuple[str, str, str]], calls: list[str]):
     def handle(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path == "/containers/json":
-            assert json.loads(request.url.params["filters"]) == {"label": ["mpm.role=sandbox"]}
+            assert json.loads(request.url.params["filters"]) == {"label": ["mpm.session"]}
             return httpx.Response(200, json=[{"Id": cid, "State": state, "Labels": {"mpm.session": sid, "mpm.role": "sandbox"}}
                                              for cid, sid, state in containers])  # fmt: skip
         calls.append(f"{request.method} {path}")

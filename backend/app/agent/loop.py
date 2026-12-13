@@ -24,7 +24,7 @@ from app.agent import gitops, repo_memory, store, verify
 from app.agent.events import EventSink, last_event_id
 from app.agent.permissions import decide
 from app.agent.prompts import build_system_prompt
-from app.agent.sandbox import DockerError, DockerSandbox, Sandbox, sandbox_for
+from app.agent.sandbox import DockerError, DockerSandbox, Sandbox, SandboxEnvironmentError, sandbox_for
 from app.agent.tasks import task_out as tasks_out
 from app.agent.textproto import parse_tool_calls, to_text_protocol, tools_prompt
 from app.agent.tools import TOOLS_BY_NAME, ToolContext, ToolError, ToolResult, tools_for_mode
@@ -83,7 +83,7 @@ async def run_session(session_id: str) -> None:
         await agent.run()
     except Exception as exc:  # noqa: BLE001 - every failure must end in a visible state
         log.exception("agent run failed for session %s", session_id)
-        message = str(exc) if isinstance(exc, LlmError) else f"{type(exc).__name__}: {exc}"
+        message = str(exc) if isinstance(exc, (LlmError, SandboxEnvironmentError)) else f"{type(exc).__name__}: {exc}"
         await sink.emit("error", {"message": message})
         if agent is not None:
             await agent.checkpoint_if_changed()
@@ -115,7 +115,12 @@ class Agent:
 
     async def run(self) -> None:
         await self.sink.emit("status", {"status": "running"})
-        await self._ensure_sandbox()
+        try:
+            await self._ensure_sandbox()
+        except SandboxEnvironmentError as exc:  # before any model call, so a broken environment costs nothing
+            if self.info.kind == "task":
+                await self._environment_failed(exc)
+            raise
         if self.info.kind == "task":
             await self.task_baseline()
         calls = 0
@@ -215,6 +220,17 @@ class Agent:
             worktree=self.info.worktree, repo_path=self.info.repo_path,
         )  # fmt: skip
         setup = self._setup_command()
+        services = self.info.project_settings.get("services") or []
+        if isinstance(self.sandbox, DockerSandbox):
+            self.sandbox.on_progress = self._notice
+            if services and not setup:
+                # Start them now: a database that doesn't come up should stop the run before the first model call.
+                await self.sandbox.ensure_started()
+        elif services and not self.info.context.get("services_notice"):
+            names = ", ".join(s["name"] for s in services)
+            await self._notice(f"Didn't start the project's services ({names}): that needs the Docker sandbox.")
+            self.info.context["services_notice"] = True
+            await asyncio.to_thread(store.update_session, self.info.id, context=self.info.context)
         if not setup:
             return
         if not isinstance(self.sandbox, DockerSandbox):
@@ -236,6 +252,16 @@ class Agent:
             await self._mark_setup_done(container_id)
             return
         await self._setup_container(container_id)
+
+    async def _notice(self, text: str) -> None:
+        await self.sink.emit("notice", {"text": text})
+
+    async def _environment_failed(self, exc: Exception) -> None:
+        """A task that can't be judged here: say so as the gate's result. The agent isn't to blame for it."""
+        self.info.task = dict(self.info.task or {})
+        self.info.task["gate"] = {"verdict": "infra", "reason": str(exc), "retry": False}
+        self.info.task["state"] = "done"
+        await self._save_task()
 
     def _setup_command(self) -> str:
         return (self.info.project_settings.get("setup_command") or "").strip()
@@ -263,6 +289,11 @@ class Agent:
             self.info.sandbox_id = self.sandbox.container_id
             await asyncio.to_thread(store.update_session, self.info.id, sandbox_id=self.info.sandbox_id)
         ok = result.exit_code == 0
+        # The agent is told (see build_system_prompt), or it would chase import errors its change didn't cause.
+        self.info.context.pop("setup_failed", None)
+        if not ok:
+            how = f"exit code {result.exit_code}" if result.exit_code is not None else "stopped before it finished"
+            self.info.context["setup_failed"] = {"how": how, "output": result.output[-1500:]}
         await self.sink.emit(
             "tool.result",
             {"callId": call_id, "name": "setup", "ok": ok, "summary": "environment ready" if ok else f"setup failed (exit {result.exit_code})",
@@ -311,10 +342,16 @@ class Agent:
         command = self._test_command()
         baseline: dict | None = None
         if command:
-            baseline = await asyncio.to_thread(verify.cached_baseline, self.info.project_id, self.info.base_commit, command)
+            if isinstance(self.sandbox, DockerSandbox):
+                await self.sandbox.ensure_started()  # its exact image is part of the cache key
+                environment = self.sandbox.environment_key()
+            else:
+                environment = "local"
+            key = (self.info.project_id, self.info.base_commit, command)
+            baseline = await asyncio.to_thread(verify.cached_baseline, *key, environment)
             if baseline is None:
                 baseline, _output = await self._run_check("baseline", command, "Tests before any change")
-                await asyncio.to_thread(verify.save_baseline, self.info.project_id, self.info.base_commit, command, baseline)
+                await asyncio.to_thread(verify.save_baseline, *key, baseline, environment)
             else:
                 await self.sink.emit("notice", {"text": f"Using the cached test results for {self.info.base_commit[:8]} as the baseline."})
         task["baseline"] = baseline
@@ -342,7 +379,11 @@ class Agent:
         command = self._test_command()
         after, output = (None, "")
         if command and files:
-            after, output = await self._run_check(f"verify-{rounds + 1}", command, "Verification")
+            try:
+                after, output = await self._run_check(f"verify-{rounds + 1}", command, "Verification")
+            except SandboxEnvironmentError as exc:  # e.g. the database died and won't come back
+                await self._environment_failed(exc)
+                return False
         gate = verify.evaluate(task.get("baseline"), after, changed=len(files), command=command)
         gate["warnings"] = verify.weakened_tests(files)
         gate["after"] = after
@@ -424,6 +465,8 @@ class Agent:
             result = ToolResult(str(exc), ok=False, summary=str(exc).splitlines()[0][:160])
         except (OSError, ValueError, TypeError, gitops.GitError) as exc:
             result = ToolResult(f"{name} failed: {type(exc).__name__}: {exc}", ok=False, summary=f"failed: {exc}"[:160])
+        except SandboxEnvironmentError as exc:
+            result = ToolResult(f"{name} didn't run: {exc}", ok=False, summary=str(exc).splitlines()[0][:160])
         except (httpx.HTTPError, DockerError) as exc:
             # The sandbox connection failed mid-tool (Docker restarted, the socket proxy dropped the connection):
             # the agent gets a failed tool call it can react to, instead of the whole session ending in an error.
@@ -495,6 +538,7 @@ class Agent:
             context=self.info.context, sandbox_kind=self.sandbox.kind if self.sandbox else "local",
             extra_instructions=self.info.project_settings.get("instructions"),
             tools_text=None if model.native_tools else tools_prompt(tools), kind=self.info.kind,
+            services=(self.info.project_settings.get("services") or []) if isinstance(self.sandbox, DockerSandbox) else [],
         )  # fmt: skip
         if model.native_tools:
             request = ChatRequest(messages=[Message.system(system), *history], tools=tools)

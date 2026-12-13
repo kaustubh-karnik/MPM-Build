@@ -64,6 +64,9 @@ class MpmSettings(BaseSettings):
     # sandbox containers can mount the same files at the same paths.
     sandbox_workspaces_volume: str | None = None
     host_projects_dir: str | None = None
+    # Docker network of sandboxes that have internet access. Compose sets one where containers can't reach
+    # each other; on Docker's default "bridge" a session could open another session's database.
+    sandbox_network: str = "bridge"
     sandbox_cpus: float = 2.0
     sandbox_memory_mb: int = 4096
     # Stop a session's sandbox after this many idle minutes (0: never). A stopped sandbox keeps

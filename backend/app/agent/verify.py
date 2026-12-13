@@ -42,25 +42,26 @@ def _is_test_path(path: str) -> bool:
 # ---------------------------------------------------------------- baseline cache
 
 
-def _baseline_path(project_id: str, commit: str, command: str) -> Path:
+def _baseline_path(project_id: str, commit: str, command: str, environment: str) -> Path:
     import hashlib
 
-    key = hashlib.sha1(command.encode()).hexdigest()[:10]
+    # The environment is part of the key: after a fix to the image or the setup command, the old result is no longer true.
+    key = hashlib.sha1(f"{command}|{environment}".encode()).hexdigest()[:10]
     return get_mpm_settings().data_dir / "baselines" / project_id / f"{commit}-{key}.json"
 
 
-def cached_baseline(project_id: str, commit: str, command: str) -> dict | None:
-    path = _baseline_path(project_id, commit, command)
+def cached_baseline(project_id: str, commit: str, command: str, environment: str = "") -> dict | None:
+    path = _baseline_path(project_id, commit, command, environment)
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
 
 
-def save_baseline(project_id: str, commit: str, command: str, run: dict) -> None:
+def save_baseline(project_id: str, commit: str, command: str, run: dict, environment: str = "") -> None:
     if run.get("outcome") == "aborted":  # a cancelled or timed-out run says nothing about the code
         return
-    path = _baseline_path(project_id, commit, command)
+    path = _baseline_path(project_id, commit, command, environment)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(run), encoding="utf-8")
 

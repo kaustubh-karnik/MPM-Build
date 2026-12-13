@@ -35,6 +35,7 @@ x-backend: &backend
     MPM_SANDBOX_IMAGE: ${MPM_SANDBOX_IMAGE:-mpm-sandbox:latest}
     MPM_DOCKER_HOST: tcp://socket-proxy:2375
     MPM_SANDBOX_WORKSPACES_VOLUME: mpm_workspaces
+    MPM_SANDBOX_NETWORK: mpm_sandboxes
     MPM_HOST_PROJECTS_DIR: ${MPM_HOST_PROJECTS_DIR:-}
   volumes:
     - mpm-data:/data
@@ -92,6 +93,11 @@ services:
     command: ["arq", "app.worker.WorkerSettings"]
     healthcheck:
       disable: true
+    # `sandboxes` is listed so that Compose creates the network; nothing on it can reach the worker.
+    networks:
+      - default
+      - docker-control
+      - sandboxes
     depends_on:
       api:
         condition: service_healthy
@@ -179,6 +185,11 @@ networks:
   default:
   docker-control:
     internal: true
+  # Sandboxes get internet access here but can't reach each other (or their services).
+  sandboxes:
+    name: mpm_sandboxes
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "false"
 
 volumes:
   pgdata:

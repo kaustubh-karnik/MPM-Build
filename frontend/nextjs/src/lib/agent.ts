@@ -19,7 +19,18 @@ export interface PermissionRule {
   match?: "exact";
 }
 
+/** A container that runs next to the sandbox, e.g. a database. Empty fields get the preset's values on save. */
+export interface ServiceSetting {
+  name?: string;
+  image: string;
+  port?: number;
+  env?: Record<string, string>;
+  health?: string | null;
+  memory_mb?: number;
+}
+
 export interface ProjectSettings {
+  services?: ServiceSetting[];
   setup_command?: string;
   test_command?: string;
   sandbox_image?: string;

@@ -25,7 +25,8 @@ def docker(monkeypatch, tmp_path):
         body = json.loads(request.content) if request.content else {}
         if path == "/containers/c1/json":
             return httpx.Response(200, json={"Id": "c1", "State": {"Running": True},
-                                             "Config": {"Labels": {"mpm.layout": sb.SANDBOX_LAYOUT}}})  # fmt: skip
+                                             "Config": {"Labels": {"mpm.layout": sb.SANDBOX_LAYOUT,
+                                                                   "mpm.env": box.spec.fingerprint()}}})  # fmt: skip
         if path == "/containers/c1/exec":
             state["execs"] += 1
             cmd = " ".join(body.get("Cmd") or [])

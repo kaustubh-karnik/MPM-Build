@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useState } from "react";
 
 import { RichText } from "@/components/agent/RichText";
+import ServicesEditor, { ServiceRow, fromServiceRows, parseEnv, toServiceRows } from "@/components/agent/ServicesEditor";
 import { MODE_INFO, Mode, PermissionRule, Project, ProjectMemory, agentApi } from "@/lib/agent";
 
 export function ProjectSettingsPanel({
@@ -24,6 +25,7 @@ export function ProjectSettingsPanel({
   const [testCommand, setTestCommand] = useState(s.test_command ?? "");
   const [setupCommand, setSetupCommand] = useState(s.setup_command ?? "");
   const [image, setImage] = useState(s.sandbox_image ?? "");
+  const [services, setServices] = useState<ServiceRow[]>(() => toServiceRows(s.services));
   const [network, setNetwork] = useState<"on" | "off">(s.network ?? "on");
   const [instructions, setInstructions] = useState(s.instructions ?? "");
   const [envText, setEnvText] = useState(Object.entries(s.env ?? {}).map(([k, v]) => `${k}=${v}`).join("\n"));
@@ -52,14 +54,7 @@ export function ProjectSettingsPanel({
     setBusy(true);
     setError(null);
     try {
-      const env: Record<string, string> = {};
-      for (const line of envText.split("\n")) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith("#")) continue;
-        const eq = trimmed.indexOf("=");
-        if (eq < 1) throw new Error(`Environment line "${trimmed}" should be NAME=value.`);
-        env[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1);
-      }
+      const env = parseEnv(envText);
       const saved = await agentApi.updateProject(project.id, {
         name,
         baseBranch,
@@ -68,6 +63,7 @@ export function ProjectSettingsPanel({
           test_command: testCommand || undefined,
           setup_command: setupCommand || undefined,
           sandbox_image: image || undefined,
+          services: fromServiceRows(services),
           network,
           instructions: instructions || undefined,
           env,
@@ -78,6 +74,7 @@ export function ProjectSettingsPanel({
           task_budget_usd: taskBudget.trim() ? Number(taskBudget) : undefined,
         },
       });
+      setServices(toServiceRows(saved.settings.services));
       onSaved(saved);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -143,7 +140,7 @@ export function ProjectSettingsPanel({
           />
         </label>
         <label className="auth-label">
-          Setup command (runs once per session in the sandbox, e.g. to install dependencies)
+          Setup command (runs in every new sandbox, after the services are up: install dependencies, run migrations)
           <input
             className="auth-input"
             placeholder="e.g. pip install -r requirements.txt  or  npm ci"
@@ -164,6 +161,7 @@ export function ProjectSettingsPanel({
             </select>
           </label>
         </div>
+        <ServicesEditor rows={services} onChange={setServices} />
         <div className="drawer__row">
           <label className="auth-label">
             Steps before pausing
