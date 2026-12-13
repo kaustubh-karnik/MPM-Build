@@ -13,7 +13,7 @@ make run-backend      # FastAPI on :8000 (SQLite, no Redis needed)
 make run-frontend     # this app on :3000
 ```
 
-`BACKEND_INTERNAL_URL` (or `NEXT_PUBLIC_BACKEND_BASE_URL`, as in `.env.local`) sets where the backend is. The default is `http://127.0.0.1:8000`.
+`BACKEND_INTERNAL_URL` (or `NEXT_PUBLIC_BACKEND_BASE_URL`) sets where the backend is. The default is `http://127.0.0.1:8000`.
 
 ## Layout
 

@@ -4,7 +4,7 @@
  "name": "ShopStack incidents",
  "description": "9 production-style incidents from the ShopStack platform (Flask + Express), each run as an MPM task on a fresh branch and checked by MPM's verification step against the repo's pytest and Jest suites. Python incidents ran on DeepSeek V4.1 Flash (OpenRouter); Node incidents on Gemini free-tier models.",
  "recordedAt": "2026-12-12T13:54:38.707704Z",
- "mpmCommit": "e12b875d9e4b81cf10f477b876318c0246a4dd49",
+ "mpmCommit": "037bb9776130dc0188aae41655190c63864b819f",
  "project": {
   "name": "ShopStack",
   "remoteUrl": "https://github.com/kaustubh-karnik/shopstack-platform_testing",
@@ -23194,5 +23194,5 @@
    ]
   }
  ],
- "digest": "7a3e76e8ecd21f95cc220615d4e6e43072e3a583bdf5f44c908ca9800a5b35dd"
+ "digest": "0846d11144fb085c05ad9478169354452b5e9e31a2b73cd907da542c123c4afb"
 }
