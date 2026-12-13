@@ -6,18 +6,20 @@ know, or a spelling Docker reads differently than we do, can't get past it.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from app.agent.services import CAPABILITIES, MEMORY_RANGE_MB
+from app.agent.services import CAPABILITIES, MEMORY_RANGE_MB, relay_body
+from app.egress.policy import clean_host
 
 MB = 1024 * 1024
 CONTAINER_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 FULL_ID = re.compile(r"[a-f0-9]{64}")
 IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,299}")
-CONTAINER_NAME = re.compile(r"mpm-(sandbox|service)-[A-Za-z0-9_.-]{1,100}")
+CONTAINER_NAME = re.compile(r"mpm-(sandbox|service|relay)-[A-Za-z0-9_.-]{1,100}")
 LABEL_VALUE = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 LOOPBACK_HOST = re.compile(r"[a-z0-9_-]{1,64}:127\.0\.0\.1")
 LABELS = {"mpm.session", "mpm.purpose", "mpm.role", "mpm.layout", "mpm.env", "mpm.service"}
@@ -41,6 +43,8 @@ class GateConfig:
     projects_dir: Path | None = None  # the same folder as the gate sees it, read-only
     max_cpus: float = 2.0
     max_memory_mb: int = 4096
+    egress_volume: str = ""  # holds the socket of the network proxy; only relays mount it
+    egress_image: str = ""
 
 
 def _fields(value: Any, allowed: set[str], required: set[str], what: str) -> dict[str, Any]:
@@ -115,7 +119,9 @@ def create_body(body: Any, config: GateConfig, target: dict[str, Any] | None = N
         return _sandbox(body, config)
     if role == "service":
         return _service(body, config, target)
-    raise Refused("only sandboxes and their services can be created")
+    if role == "relay":
+        return _relay(body, config, target)
+    raise Refused("only sandboxes, their services and relays can be created")
 
 
 def _labels(value: Any, config: GateConfig) -> dict[str, str]:
@@ -160,13 +166,7 @@ def _sandbox(body: Any, config: GateConfig) -> dict[str, Any]:
     }
 
 
-def _service(body: Any, config: GateConfig, target: dict[str, Any] | None) -> dict[str, Any]:
-    """A database starts as root, so it gets no files from the machine, and only its own sandbox's network."""
-    keys = {"Image", "Env", "Labels", "HostConfig"}
-    body = _fields(body, keys, keys, "service")
-    required = {"NetworkMode", "Memory", "NanoCpus", "PidsLimit", "CapDrop", "CapAdd", "SecurityOpt", "LogConfig"}
-    host = _fields(body["HostConfig"], required, required, "HostConfig")
-    labels = _labels(body["Labels"], config)
+def _own_sandbox(body: Any, labels: dict[str, str], config: GateConfig, target: dict[str, Any] | None) -> str:
     sandbox_id = service_target(body)
     joined = ((target or {}).get("Config") or {}).get("Labels") or {}
     if (
@@ -178,6 +178,35 @@ def _service(body: Any, config: GateConfig, target: dict[str, Any] | None) -> di
         or any(joined.get(k) != labels[k] for k in ("mpm.session", "mpm.purpose"))
     ):
         raise Refused("a service can only join the network of its own session's sandbox")
+    return sandbox_id
+
+
+def _relay(body: Any, config: GateConfig, target: dict[str, Any] | None) -> dict[str, Any]:
+    """Always the same container apart from the session and the extra hosts, so it is compared as a whole."""
+    if not config.egress_volume:
+        raise Refused("no network proxy is configured")
+    labels = _labels(body.get("Labels"), config)
+    sandbox_id = _own_sandbox(body, labels, config, target)
+    prefix = "MPM_EGRESS_ALLOW="
+    try:
+        allow = [clean_host(h) for h in json.loads(next(v for v in _strings(body.get("Env"), "Env") if v.startswith(prefix))[len(prefix) :])]
+    except (StopIteration, ValueError, TypeError, RecursionError) as exc:
+        raise Refused("relay: Env is not valid") from exc
+    given = {k: v for k, v in labels.items() if k != "mpm.install"}
+    expected = relay_body(sandbox_id, given, image=config.egress_image, volume=config.egress_volume, allow=allow)
+    if body != expected:
+        raise Refused("relay: not the container MPM uses")
+    return {**expected, "Labels": labels}
+
+
+def _service(body: Any, config: GateConfig, target: dict[str, Any] | None) -> dict[str, Any]:
+    """A database starts as root, so it gets no files from the machine, and only its own sandbox's network."""
+    keys = {"Image", "Env", "Labels", "HostConfig"}
+    body = _fields(body, keys, keys, "service")
+    required = {"NetworkMode", "Memory", "NanoCpus", "PidsLimit", "CapDrop", "CapAdd", "SecurityOpt", "LogConfig"}
+    host = _fields(body["HostConfig"], required, required, "HostConfig")
+    labels = _labels(body["Labels"], config)
+    sandbox_id = _own_sandbox(body, labels, config, target)
     if set(_strings(host["CapAdd"], "CapAdd")) - set(CAPABILITIES):
         raise Refused("CapAdd: more than a database needs")
     return {

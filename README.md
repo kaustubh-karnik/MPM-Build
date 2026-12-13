@@ -276,6 +276,7 @@ Open **http://localhost:3000**, then:
 | `api` | FastAPI on port 8000 (localhost only); runs database migrations on start |
 | `worker` | arq worker that runs agent sessions |
 | `postgres`, `redis` | State and the job queue |
+| `egress-proxy` | Lets sandboxes reach package sites and nothing else |
 | `docker-gate` | The only service that can reach Docker. Starts sandboxes and refuses everything else |
 | `sandbox-image` *(build profile)* | Builds `mpm-sandbox:latest` |
 | `ollama` *(profile)* | Local models: `docker compose --profile ollama up -d` |
@@ -341,7 +342,7 @@ In every mode, dangerous commands (`rm -rf /`, `git push --force`, `curl … | s
 
 - **Add a project:** pick a folder under `/projects`, or clone a git URL (private GitHub repos work once GitHub is connected). MPM detects the languages and the test command.
 - **Sessions** work on a branch `mpm/<slug>-<id>` in their own worktree, with the chat and tool cards, Changes, Files, Terminal and Tests, and a checkpoint menu to rewind.
-- **Project settings:** test and setup commands, sandbox image, [services for tests](docs/environments.md) (Postgres, MySQL, Redis, MongoDB or any image), network on or off, environment variables (secret-looking names are rejected), permission rules, extra instructions and memory options.
+- **Project settings:** test and setup commands, sandbox image, [services for tests](docs/environments.md) (Postgres, MySQL, Redis, MongoDB or any image), [internet access](docs/environments.md#internet-access) (package sites only, open or off), environment variables (secret-looking names are rejected), permission rules, extra instructions and memory options.
 - **Long sessions:** old tool output is cleared first (it's saved, and the agent can read it back), then older turns are summarised. The header shows context use and the prompt-cache hit rate.
 
 </details>
@@ -390,7 +391,7 @@ In every mode, dangerous commands (`rm -rf /`, `git push --force`, `curl … | s
 |---|---|
 | **Login** | Always required. Creating the first admin account needs the setup code from the install. Failed sign-ins are limited per address and per account |
 | **Secrets** | LLM keys and GitHub and Jira tokens are encrypted with `MPM_MASTER_KEY`. The API never returns them, and they never appear in the sandbox's environment or in a prompt |
-| **Sandbox** | UID 1000, all capabilities dropped, CPU and memory limits, optional network. It sees **only its own worktree** (read-write) and the repository's `.git` (read-only): not your checkout, your other repos or other sessions. Sandboxes can't reach each other over the network |
+| **Sandbox** | UID 1000, all capabilities dropped, CPU and memory limits. New projects can only reach package registries and the sites you add, so a malicious repository can't send your code elsewhere. It sees **only its own worktree** (read-write) and the repository's `.git` (read-only): not your checkout, your other repos or other sessions. Sandboxes can't reach each other over the network |
 | **Approvals** | A convenience, not a boundary: running tests already runs code the agent wrote. The sandbox is the boundary. "Always allow" covers that exact command only |
 | **Docker** | Only the gate has the Docker socket. It refuses privileged containers, host folders, host networks, root commands and any container that isn't this install's sandbox, so taking over the worker doesn't give away the machine. It has no secrets and no internet access |
 | **Git** | Commits go through the agent's `git_commit` tool, run in the worker with hooks and `core.fsmonitor` disabled, against a git dir the worker recorded itself |
@@ -411,6 +412,7 @@ MPM-Build/
 │   │   ├── llm/             # gateway: presets, adapters, role chains, retries, usage and cost, probes
 │   │   ├── integrations/    # GitHub and Jira clients
 │   │   ├── retrieval/       # repository profile and symbol graph
+│   │   ├── egress/          # package-sites-only internet access for sandboxes
 │   │   ├── dockergate/      # the only code that can reach Docker, and the rules for it
 │   │   ├── api/ auth/ core/ db/
 │   │   └── benchmarks.py    # snapshot exporter (python -m app.benchmarks)

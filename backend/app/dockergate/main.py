@@ -42,6 +42,8 @@ def config_from_env(env: dict[str, str] | None = None) -> GateConfig:
         projects_dir=Path(projects) if projects else None,
         max_cpus=float(env.get("MPM_SANDBOX_CPUS") or 2),
         max_memory_mb=int(env.get("MPM_SANDBOX_MEMORY_MB") or 4096),
+        egress_volume=env.get("MPM_EGRESS_VOLUME", ""),
+        egress_image=env.get("MPM_EGRESS_IMAGE") or "mpm-api:local",
     )
 
 

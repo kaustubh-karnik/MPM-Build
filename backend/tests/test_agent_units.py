@@ -260,7 +260,7 @@ def test_docker_sandbox_creates_locked_down_container_and_execs(monkeypatch, tmp
         worktree.mkdir(parents=True)
         box = sb.DockerSandbox(
             sb.SandboxSpec(
-                session_id="sess12345678abcd", image="mpm-sandbox:latest", network=False,
+                session_id="sess12345678abcd", image="mpm-sandbox:latest", network="off",
                 worktree=str(worktree), git_common_dir=str(tmp_path / "ws" / "repos" / "p1" / ".git"),
             )
         )  # fmt: skip

@@ -29,12 +29,17 @@ export interface ServiceSetting {
   memory_mb?: number;
 }
 
+/** "packages": only package registries and network_hosts. */
+export type NetworkMode = "on" | "packages" | "off";
+
 export interface ProjectSettings {
   services?: ServiceSetting[];
   setup_command?: string;
   test_command?: string;
   sandbox_image?: string;
-  network?: "on" | "off";
+  network?: NetworkMode;
+  /** Sites allowed besides the package registries when network is "packages". */
+  network_hosts?: string[];
   env?: Record<string, string>;
   permission_rules?: PermissionRule[];
   instructions?: string;

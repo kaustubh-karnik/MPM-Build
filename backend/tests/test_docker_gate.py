@@ -26,6 +26,7 @@ def config(tmp_path) -> GateConfig:
     return GateConfig(
         install="mpm", workspaces_volume="mpm_workspaces", sandbox_network="mpm_sandboxes",
         host_projects_dir="C:/code/", projects_dir=tmp_path,
+        egress_volume="mpm_egress", egress_image="mpm-api:local",
     )  # fmt: skip
 
 
@@ -52,6 +53,10 @@ def container(id_: str, labels: dict | None) -> dict:
     return {"Id": id_, "Config": {"Labels": labels}}
 
 
+def relay_body() -> dict:
+    return svc.relay_body(SANDBOX_ID, dict(LABELS), image="mpm-api:local", volume="mpm_egress", allow=["github.com"])
+
+
 OUR_SANDBOX = container(SANDBOX_ID, {**LABELS, "mpm.role": "sandbox", "mpm.install": "mpm"})
 
 
@@ -59,7 +64,7 @@ OUR_SANDBOX = container(SANDBOX_ID, {**LABELS, "mpm.role": "sandbox", "mpm.insta
 
 
 def test_mpms_own_requests_pass_unchanged_apart_from_the_gates_labels(config):
-    for body, target in ((sandbox_body(), None), (service_body(), OUR_SANDBOX)):
+    for body, target in ((sandbox_body(), None), (service_body(), OUR_SANDBOX), (relay_body(), OUR_SANDBOX)):
         expected = copy.deepcopy(body)
         expected["Labels"]["mpm.install"] = "mpm"
         if target is None:
@@ -184,6 +189,34 @@ def test_a_service_only_joins_its_own_sandbox(config, change):
         policy.create_body(service_body(), config, container(SANDBOX_ID, {**OUR_SANDBOX["Config"]["Labels"], **change}))
     with pytest.raises(Refused):
         policy.create_body(service_body(), config, None)
+
+
+@pytest.mark.parametrize(
+    ("where", "value"),
+    [("Image", "evil"), ("Cmd", ["sh"]), ("User", "0"), ("Env", ["MPM_EGRESS_SESSION=s2", "MPM_EGRESS_ALLOW=[]"]), ("Env", []),
+     ("Env", ["MPM_EGRESS_SESSION=s1", "MPM_EGRESS_ALLOW=[]", "LD_PRELOAD=x"]), ("Env", ["MPM_EGRESS_SESSION=s1", 'MPM_EGRESS_ALLOW=["*"]']),
+     ("Entrypoint", ["sh"]), ("HostConfig.Mounts", []), ("HostConfig.Privileged", True), ("HostConfig.ReadonlyRootfs", False),
+     ("HostConfig.NetworkMode", "mpm_sandboxes")],
+)  # fmt: skip
+def test_a_relay_is_always_the_same_container(config, where, value):
+    from dataclasses import replace
+
+    body = relay_body()
+    *parents, last = where.split(".")
+    (body[parents[0]] if parents else body)[last] = value
+    with pytest.raises(Refused):
+        policy.create_body(body, config, OUR_SANDBOX)
+    with pytest.raises(Refused):
+        policy.create_body(relay_body(), replace(config, egress_volume=""), OUR_SANDBOX)
+    with pytest.raises(Refused):
+        policy.create_body(relay_body(), config, container(SANDBOX_ID, {**OUR_SANDBOX["Config"]["Labels"], "mpm.session": "s2"}))
+
+
+def test_only_relays_get_the_proxys_socket(config):
+    body = sandbox_body()
+    body["HostConfig"]["Mounts"] = [{"Type": "volume", "Source": "mpm_egress", "Target": "/egress", "ReadOnly": True}]
+    with pytest.raises(Refused):
+        policy.create_body(body, config)
 
 
 def test_symlinks_in_the_projects_folder_are_not_followed(config, tmp_path, monkeypatch):

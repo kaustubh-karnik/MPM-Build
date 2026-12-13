@@ -17,8 +17,8 @@ RUN apt-get update \
     && git config --system --add safe.directory '*'
 
 RUN useradd --create-home --uid 1000 mpm \
-    && mkdir -p /data /workspaces /projects /app \
-    && chown -R mpm:mpm /data /workspaces /app
+    && mkdir -p /data /workspaces /projects /egress /app \
+    && chown -R mpm:mpm /data /workspaces /egress /app
 
 WORKDIR /app/backend
 

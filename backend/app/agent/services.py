@@ -9,9 +9,12 @@ The credentials here are throwaway values for a database that only this session 
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 from urllib.parse import quote
+
+from app import egress
 
 MAX_SERVICES = 4
 DEFAULT_MEMORY_MB = 512
@@ -73,6 +76,8 @@ def clean_services(raw: Any) -> list[dict[str, Any]]:
         port = _integer(item.get("port") or preset.get("port"), f"{name}: give the port it listens on.")
         if not 1 <= port <= 65535:
             raise ServiceConfigError(f"{name}: port must be between 1 and 65535.")
+        if port == egress.PORT:
+            raise ServiceConfigError(f"{name}: port {port} is used by MPM's own network proxy.")
         memory = _integer(item.get("memory_mb") or DEFAULT_MEMORY_MB, f"{name}: memory_mb must be a whole number.")
         if not MEMORY_RANGE_MB[0] <= memory <= MEMORY_RANGE_MB[1]:
             raise ServiceConfigError(f"{name}: memory_mb must be between {MEMORY_RANGE_MB[0]} and {MEMORY_RANGE_MB[1]}.")
@@ -154,5 +159,27 @@ def container_body(service: dict[str, Any], sandbox_id: str, labels: dict[str, s
             "CapAdd": CAPABILITIES,
             "SecurityOpt": ["no-new-privileges"],
             "LogConfig": {"Type": "json-file", "Config": {"max-size": "5m", "max-file": "1"}},
+        },
+    }
+
+
+def relay_body(sandbox_id: str, labels: dict[str, str], *, image: str, volume: str, allow: list[str]) -> dict[str, Any]:
+    """The relay that gives a sandbox without a network access to package sites (app/egress)."""
+    return {
+        "Image": image,
+        "Cmd": ["python", "-m", "app.egress.relay"],
+        "User": "1000:1000",
+        "Env": [f"MPM_EGRESS_SESSION={labels['mpm.session']}", f"MPM_EGRESS_ALLOW={json.dumps(allow)}"],
+        "Labels": {**labels, "mpm.role": "relay"},
+        "HostConfig": {
+            "NetworkMode": f"container:{sandbox_id}",
+            "Mounts": [{"Type": "volume", "Source": volume, "Target": "/egress", "ReadOnly": True}],
+            "ReadonlyRootfs": True,
+            "Memory": 128 * 1024 * 1024,
+            "NanoCpus": int(5e8),
+            "PidsLimit": 64,
+            "CapDrop": ["ALL"],
+            "SecurityOpt": ["no-new-privileges"],
+            "LogConfig": {"Type": "json-file", "Config": {"max-size": "1m", "max-file": "1"}},
         },
     }

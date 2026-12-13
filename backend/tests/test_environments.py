@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 
@@ -12,8 +13,9 @@ import pytest
 from app.agent import sandbox as sb
 from app.agent import services as svc
 from app.agent import verify
-from app.agent.projects import ProjectError, clean_settings
+from app.agent.projects import ProjectError, clean_settings, new_project_settings
 from app.agent.prompts import environment_summary
+from app.core.settings import reset_mpm_settings_cache
 from app.dockergate.main import create_app
 from app.dockergate.policy import GateConfig
 
@@ -29,6 +31,7 @@ class FakeDocker:
         self.clock, self.next_id = 0, 0
         self.healthy_after, self.health_checks, self.dies = 1, 0, False
         self.pull_error: str | None = None
+        self.relay_log = b""
         self.preflight = "home:/home/vscode\npath:/usr/local/go/bin:/usr/bin\n"
         self.execs: dict[str, tuple[str, int, bytes]] = {}
         self.exec_bodies: list[dict] = []
@@ -86,6 +89,8 @@ class FakeDocker:
             self.start(c)
             return httpx.Response(204)
         if action == ["logs"]:
+            if c["Config"]["Labels"]["mpm.role"] == "relay":
+                return httpx.Response(200, content=b"\x01\0\0\0" + len(self.relay_log).to_bytes(4, "big") + self.relay_log)
             return httpx.Response(200, content=b"\x02\0\0\0\0\0\0\x0bdisk is bad")
         if action == ["exec"]:
             self.exec_bodies.append(body)
@@ -104,10 +109,10 @@ class FakeDocker:
 @pytest.fixture(params=["directly", "through the gate"])
 def docker(monkeypatch, request):
     monkeypatch.setattr(sb, "SERVICE_POLL_SECONDS", 0)
-    fake = FakeDocker({DEFAULT_IMAGE, "postgres:16-alpine"})
+    fake = FakeDocker({DEFAULT_IMAGE, "postgres:16-alpine", "mpm-api:local"})
     transport = httpx.MockTransport(fake)
     if request.param == "through the gate":  # it must allow everything MPM really does
-        config = GateConfig(install="mpm", workspaces_volume="mpm_workspaces", sandbox_network="bridge")
+        config = GateConfig(install="mpm", workspaces_volume="mpm_workspaces", sandbox_network="bridge", egress_volume="mpm_egress", egress_image="mpm-api:local")
         transport = httpx.ASGITransport(create_app(config, transport))
     sb.set_docker_transport_override(transport)
     yield fake
@@ -181,6 +186,77 @@ def test_stop_removes_the_services_too(docker):
     asyncio.run(box.ensure_started())
     asyncio.run(box.stop())
     assert docker.containers == {}
+
+
+# ---------------------------------------------------------------- limited network
+
+
+@pytest.fixture
+def packages(docker, monkeypatch):
+    monkeypatch.setenv("MPM_EGRESS_VOLUME", "mpm_egress")
+    reset_mpm_settings_cache()
+    return docker
+
+
+def test_a_limited_sandbox_has_no_network_and_a_relay(packages):
+    box = _box(network="packages", network_hosts=["github.com"])
+    sandbox_id = asyncio.run(box.ensure_started())
+    assert packages.calls == [
+        "create mpm-sandbox-s1", "start mpm-sandbox-s1", "create mpm-relay-s1", "start mpm-relay-s1",
+        "create mpm-service-s1-postgres", "start mpm-service-s1-postgres",
+    ]  # fmt: skip
+    assert packages.find(sandbox_id)["HostConfig"]["NetworkMode"] == "none"
+    relay = packages.find("mpm-relay-s1")
+    assert relay["HostConfig"]["NetworkMode"] == f"container:{sandbox_id}"
+    assert 'MPM_EGRESS_ALLOW=["github.com"]' in relay["Config"]["Env"]
+    asyncio.run(box.stop())
+    assert packages.containers == {}
+
+
+def test_blocked_sites_are_named_in_the_commands_output(packages):
+    old, new = ({"at": at, "blocked": f"{name} is not on the list"} for at, name in ((1.0, "old.example"), (9e12, "new.example")))
+    packages.relay_log = b"".join(json.dumps(e).encode() + b"\n" for e in (old, new, new)) + b"garbage\n"
+    result = asyncio.run(_box(network="packages").exec("pip install x", cwd=Path("/w")))
+    assert result.output.count("new.example") == 1 and "old.example" not in result.output
+    env = dict(v.split("=", 1) for v in packages.exec_bodies[-2]["Env"])
+    assert env["HTTPS_PROXY"] == "http://127.0.0.1:47128" and "postgres" in env["NO_PROXY"].split(",")
+
+
+def test_an_open_sandbox_gets_neither_relay_nor_proxy_variables(packages):
+    asyncio.run(_box(services=[]).exec("true", cwd=Path("/w")))
+    assert packages.calls == ["create mpm-sandbox-s1", "start mpm-sandbox-s1"]
+    assert not any("PROXY" in v for body in packages.exec_bodies for v in body.get("Env", []))
+
+
+def test_the_limit_is_never_silently_dropped(docker):
+    with pytest.raises(sb.SandboxEnvironmentError, match="Docker Compose"):
+        asyncio.run(_box(network="packages").ensure_started())
+
+
+def test_changing_the_allowed_sites_replaces_the_sandbox_but_old_settings_keep_theirs():
+    def key(**spec):
+        return sb.SandboxSpec(session_id="s", image="i", **spec).fingerprint()
+
+    assert len({key(), key(network="off"), key(network="packages"), key(network="packages", network_hosts=["a.com"])}) == 4
+    assert key(network_hosts=["a.com"]) == key()
+    before = hashlib.sha256(json.dumps(["i", True, [], {}, ""], sort_keys=True).encode()).hexdigest()[:16]
+    assert key() == before  # upgrading MPM must not replace everyone's sandboxes
+
+
+def test_network_settings(monkeypatch):
+    with pytest.raises(ProjectError, match="Docker Compose"):
+        clean_settings({"network": "packages"})
+    assert new_project_settings() == {}
+    monkeypatch.setenv("MPM_EGRESS_VOLUME", "mpm_egress")
+    reset_mpm_settings_cache()
+    assert new_project_settings() == {"network": "packages"}
+    cleaned = clean_settings({"network": "packages", "network_hosts": ["https://GitHub.com/", "github.com:443", "*.example.com:8443"]})
+    assert cleaned == {"network": "packages", "network_hosts": ["github.com", "*.example.com:8443"]}
+    for bad in ("localhost", "10.0.0.1", "*", "*.com", "a b.com", "http://x.com", "x.com/path", "x.com:0", "x.com:99999", "[::1]"):
+        with pytest.raises(ProjectError):
+            clean_settings({"network_hosts": [bad]})
+    with pytest.raises(svc.ServiceConfigError, match="47128"):
+        svc.clean_services([{"name": "x", "image": "x", "port": 47128}])
 
 
 # ---------------------------------------------------------------- settings changes

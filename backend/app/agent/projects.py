@@ -10,17 +10,28 @@ from typing import Any
 from app.agent import gitops
 from app.agent.tools.shell import default_test_command
 from app.core.settings import get_mpm_settings
+from app.egress.policy import MAX_EXTRA_HOSTS, clean_host
 
 PROJECT_SETTING_KEYS = {
-    "setup_command", "test_command", "sandbox_image", "services", "network", "env", "permission_rules", "instructions",
+    "setup_command", "test_command", "sandbox_image", "services", "network", "network_hosts", "env", "permission_rules", "instructions",
     "clean_verify", "review", "memory_dir", "memory_suggestions", "max_steps", "task_budget_usd",
 }  # fmt: skip
 MAX_STEPS_RANGE = (10, 1000)
+NETWORK_MODES = ("on", "packages", "off")
 _GIT_URL = re.compile(r"^(https?://[^\s]+|ssh://[^\s]+|git@[\w.-]+:[^\s]+)$")
 
 
 class ProjectError(ValueError):
     pass
+
+
+def packages_available() -> bool:
+    return bool(get_mpm_settings().egress_volume)
+
+
+def new_project_settings() -> dict[str, Any]:
+    """A repository's code runs before anyone has read it, so it starts without the open internet."""
+    return {"network": "packages"} if packages_available() else {}
 
 
 def browse_root() -> Path:
@@ -176,9 +187,18 @@ def clean_settings(raw: dict[str, Any]) -> dict[str, Any]:
             raise ProjectError("task_budget_usd can't be negative.")
         out["task_budget_usd"] = budget  # 0 = no limit
     if "network" in raw and raw["network"] is not None:
-        if raw["network"] not in ("on", "off"):
-            raise ProjectError("network must be 'on' or 'off'.")
+        if raw["network"] not in NETWORK_MODES:
+            raise ProjectError("network must be 'on', 'packages' or 'off'.")
+        if raw["network"] == "packages" and not packages_available():
+            raise ProjectError("Limiting the network to package sites needs MPM's Docker Compose setup.")
         out["network"] = raw["network"]
+    if raw.get("network_hosts"):
+        if not isinstance(raw["network_hosts"], list) or len(raw["network_hosts"]) > MAX_EXTRA_HOSTS:
+            raise ProjectError(f"network_hosts must be a list of at most {MAX_EXTRA_HOSTS} host names.")
+        try:
+            out["network_hosts"] = list(dict.fromkeys(clean_host(h) for h in raw["network_hosts"]))
+        except ValueError as exc:
+            raise ProjectError(str(exc)) from exc
     if raw.get("services"):
         from app.agent.services import ServiceConfigError, clean_services
 

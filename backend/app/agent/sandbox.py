@@ -1,7 +1,7 @@
 """Where agent commands run.
 
 - DockerSandbox: one container per session (MPM's sandbox image or the project's own),
-  non-root, CPU/memory/pid limits, optional no-network, talking to Docker through the
+  non-root, CPU/memory/pid limits, optional network limits, talking to Docker through the
   Engine API (normally the Docker gate, app/dockergate, which must allow whatever is sent here). The container mounts the workspaces
   folder and the projects folder at the same paths the worker sees, so file tools
   (which run in the worker) and commands (which run in the container) see the same files.
@@ -32,6 +32,7 @@ from typing import Any, Protocol
 
 import httpx
 
+from app import egress
 from app.agent import services as svc
 from app.core.settings import get_mpm_settings
 
@@ -47,7 +48,7 @@ PULL_TIMEOUT_SECONDS = 1200
 SERVICE_READY_SECONDS = 120
 SERVICE_POLL_SECONDS = 0.5
 # Images built on this machine, never in a registry: a pull would fetch whatever a stranger published under the name.
-LOCAL_IMAGE_PREFIXES = ("mpm-sandbox", "mpm-env-")
+LOCAL_IMAGE_PREFIXES = ("mpm-sandbox", "mpm-env-", "mpm-api")
 
 # Variables a build or test may legitimately need. Everything else (API keys, tokens,
 # MPM_*, database URLs) stays out of the sandbox.
@@ -326,7 +327,8 @@ async def _check(response: httpx.Response, what: str) -> httpx.Response:
 class SandboxSpec:
     session_id: str
     image: str
-    network: bool = True
+    network: str = "on"  # "on", "off", or "packages": only package sites and network_hosts (app/egress)
+    network_hosts: list[str] = field(default_factory=list)
     cpus: float = 2.0
     memory_mb: int = 4096
     # What the container may see: the session's worktree (read-write) and the repository's
@@ -340,7 +342,8 @@ class SandboxSpec:
 
     def fingerprint(self) -> str:
         """Identifies the environment. A container made for a different one is replaced when the next run starts."""
-        parts = [self.image, self.network, self.services, self.env, self.setup_command]
+        network: Any = {"on": True, "off": False}.get(self.network) if self.network != "packages" else [egress.VERSION, *self.network_hosts]
+        parts = [self.image, network, self.services, self.env, self.setup_command]
         return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -429,7 +432,7 @@ class DockerSandbox:
         """Start the session's container, creating it if there is none (then on_created runs)."""
         container_id, created = await self._start_or_create()
         await self._check_image(container_id)
-        if self.spec.services:
+        if self.spec.services or self.spec.network == "packages":
             await self._ensure_services()
         if created and self.on_created is not None:
             await self.on_created(container_id)
@@ -468,7 +471,7 @@ class DockerSandbox:
                     "NanoCpus": int(self.spec.cpus * 1e9),
                     "Memory": self.spec.memory_mb * 1024 * 1024,
                     "PidsLimit": 1024,
-                    "NetworkMode": get_mpm_settings().sandbox_network if self.spec.network else "none",
+                    "NetworkMode": get_mpm_settings().sandbox_network if self.spec.network == "on" else "none",
                     "SecurityOpt": ["no-new-privileges"],
                     "CapDrop": ["ALL"],
                     "Init": True,
@@ -573,8 +576,10 @@ class DockerSandbox:
             sandbox = (await _check(await client.get(f"/containers/{self.container_id}/json"), "inspect sandbox")).json()
             sandbox_started = _timestamp(sandbox.get("State", {}).get("StartedAt"))
             waiting: list[tuple[dict, str]] = []
-            for service in self.spec.services:
-                name = self._name("service") + f"-{service['name']}"
+            relay = [{"name": "relay", "image": get_mpm_settings().egress_image, "port": egress.PORT, "memory_mb": 128, "relay": True}]
+            for service in (relay if self.spec.network == "packages" else []) + self.spec.services:
+                is_relay = "relay" in service
+                name = self._name("relay") if is_relay else self._name("service") + f"-{service['name']}"
                 response = await client.get(f"/containers/{name}/json")
                 info = response.json() if response.status_code == 200 else None
                 if info and info.get("HostConfig", {}).get("NetworkMode") != f"container:{self.container_id}":
@@ -582,7 +587,7 @@ class DockerSandbox:
                     await client.delete(f"/containers/{info['Id']}", params={"force": "true", "v": "true"})
                     info = None
                 if info is None:
-                    body = svc.container_body(service, self.container_id, self._labels())
+                    body = self._relay_body() if is_relay else svc.container_body(service, self.container_id, self._labels())
                     service_id, action = await self._create(client, name, body, f"service {service['name']}"), "start"
                 elif not info.get("State", {}).get("Running"):
                     service_id, action = info["Id"], "start"
@@ -595,6 +600,27 @@ class DockerSandbox:
                 waiting.append((service, service_id))
             for service, service_id in waiting:
                 await self._wait_ready(client, service, service_id)
+
+    def _relay_body(self) -> dict:
+        settings = get_mpm_settings()
+        if not settings.egress_volume:
+            raise SandboxEnvironmentError(
+                "This project's network is limited to package sites, which needs MPM's Docker Compose setup. "
+                "Choose another network setting for the project."
+            )
+        return svc.relay_body(
+            self.container_id, self._labels(), image=settings.egress_image, volume=settings.egress_volume, allow=self.spec.network_hosts
+        )
+
+    async def _blocked_since(self, client: httpx.AsyncClient, since: float) -> list[str]:
+        """What the network limit stopped since a moment in time. Tools often hide the reason or don't print it at all."""
+        try:
+            response = await client.get(f"/containers/{self._name('relay')}/logs", params={"stdout": "true", "tail": "200"})
+            lines = _demux(response.content).decode("utf-8", errors="replace").splitlines() if response.status_code == 200 else []
+            entries = [json.loads(line) for line in lines if line.startswith("{")]
+            return list(dict.fromkeys(e["blocked"] for e in entries if e["at"] >= since))
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return []  # a hint, not worth failing a command for
 
     async def _wait_ready(self, client: httpx.AsyncClient, service: dict, service_id: str) -> None:
         began = time.monotonic()
@@ -613,6 +639,8 @@ class DockerSandbox:
                 code, output = await self._capture(client, service_id, ["sh", "-c", service["health"]])
                 problem = f"its health check fails: {output.strip()[-200:] or f'exit code {code}'}"
             if code == 0:
+                if "relay" in service:
+                    return
                 await self._progress(f"{service['name']} ({service['image']}) is ready after {time.monotonic() - began:.1f} s.")
                 return
             await asyncio.sleep(SERVICE_POLL_SECONDS)
@@ -624,9 +652,12 @@ class DockerSandbox:
         )
 
     async def _remove_services(self, client: httpx.AsyncClient) -> None:
-        filters = {"label": [f"mpm.session={self.spec.session_id}", f"mpm.purpose={self.spec.purpose}", "mpm.role=service"]}
+        """Everything next to the sandbox: services and the relay."""
+        filters = {"label": [f"mpm.session={self.spec.session_id}", f"mpm.purpose={self.spec.purpose}"]}
         response = await client.get("/containers/json", params={"all": "true", "filters": json.dumps(filters)})
         for container in response.json() if response.status_code == 200 else []:
+            if (container.get("Labels") or {}).get("mpm.role") not in ("service", "relay"):
+                continue
             await client.delete(f"/containers/{container['Id']}", params={"force": "true", "v": "true"})
 
     # ------------------------------------------------------------ commands
@@ -644,6 +675,7 @@ class DockerSandbox:
     async def exec(self, command, *, cwd, timeout=DEFAULT_TIMEOUT_SECONDS, env=None, on_output=None, cancelled=None):
         started = time.monotonic()
         await self.ensure_started()
+        began = time.time()
         marker = uuid.uuid4().hex[:12]
         pidfile, childpid, logfile = (f"/tmp/mpm-exec-{marker}.{ext}" for ext in ("pid", "child", "log"))
         # setsid gives the command its own process group so a cancel/timeout kills all of it.
@@ -667,7 +699,8 @@ class DockerSandbox:
         )
         argv = ["setsid", "--wait", "bash", "-c", wrapped]
         own = {**self.spec.env, **(env or {})}
-        extra = {**svc.connection_env(self.spec.services), **{k: v for k, v in safe_env(own).items() if k in _FORCED_ENV or k in own}}
+        proxy = egress.proxy_env([s["name"] for s in self.spec.services]) if self.spec.network == "packages" else {}
+        extra = {**proxy, **svc.connection_env(self.spec.services), **{k: v for k, v in safe_env(own).items() if k in _FORCED_ENV or k in own}}
         if self._home:
             extra.setdefault("HOME", self._home)
         if self._path:
@@ -740,6 +773,13 @@ class DockerSandbox:
             finally:
                 watcher.cancel()
             info = (await client.get(f"/exec/{exec_id}/json")).json()
+            if self.spec.network == "packages" and (blocked := await self._blocked_since(client, began)):
+                note = "\n[mpm: blocked by this project's network limit: " + "; ".join(blocked[:5])
+                note += f"; and {len(blocked) - 5} more" if len(blocked) > 5 else ""
+                note += ". Only package sites can be reached; an admin can add sites in the project settings.]\n"
+                buffer.add(note)
+                if on_output:
+                    await _maybe_await(on_output(note))
             try:  # the log only matters while the command may still be running; don't let them pile up in /tmp
                 cleanup_id = await self._exec_once(client, ["rm", "-f", pidfile, childpid, logfile], None, {})
                 await client.post(f"/exec/{cleanup_id}/start", json={"Detach": True, "Tty": True})
@@ -813,7 +853,7 @@ def describe_environment(sandbox: Any) -> dict[str, Any]:
         return {"driver": "local"}
     spec = sandbox.spec
     return {
-        "driver": "docker", "key": sandbox.environment_key(), "image": spec.image, "imageId": sandbox.image_id or None, "network": spec.network,
+        "driver": "docker", "key": sandbox.environment_key(), "image": spec.image, "imageId": sandbox.image_id or None, "network": spec.network, "networkHosts": spec.network_hosts,
         "services": [{"name": s.get("name"), "image": s.get("image")} for s in spec.services], "variables": sorted(spec.env),
     }  # fmt: skip
 
@@ -867,7 +907,8 @@ async def sandbox_for(
         spec = SandboxSpec(
             session_id=session_id,
             image=project_settings.get("sandbox_image") or settings.sandbox_image,
-            network=project_settings.get("network", "on") != "off",
+            network=project_settings.get("network", "on"),
+            network_hosts=list(project_settings.get("network_hosts") or []),
             cpus=settings.sandbox_cpus,
             memory_mb=settings.sandbox_memory_mb,
             worktree=str(worktree) if worktree else None,

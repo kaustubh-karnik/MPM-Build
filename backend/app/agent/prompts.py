@@ -48,7 +48,7 @@ def profile_summary(profile: dict, test_command: str | None) -> str:
     return "\n".join(lines) or "(not detected)"
 
 
-def environment_summary(services: list[dict], setup_failed: dict | None) -> str:
+def environment_summary(services: list[dict], setup_failed: dict | None, network: str = "on", hosts: list[str] | None = None) -> str:
     """What else runs next to the code. Values stay out: the names are enough to use them."""
     text = ""
     if services:
@@ -57,6 +57,15 @@ def environment_summary(services: list[dict], setup_failed: dict | None) -> str:
         names = sorted(connection_env(services))
         if names:
             text += f" Connection variables already set: {', '.join(names)}."
+    if network == "off":
+        text += "\nCommands have no internet access, so nothing can be downloaded."
+    elif network == "packages":
+        also = f" and {', '.join(hosts)}" if hosts else ""
+        text += (
+            f"\nCommands can only reach package registries (PyPI, npm, Go, crates.io, RubyGems, Maven, NuGet and others){also}. "
+            "Installing packages works; other sites are blocked on purpose. Don't look for a way around that: "
+            "if you need another site, tell the user which one."
+        )
     if setup_failed:
         text += (
             f"\nThe project's setup command failed ({setup_failed.get('how')}), so dependencies may be missing. "
@@ -89,6 +98,8 @@ def build_system_prompt(
     tools_text: str | None = None,
     kind: str = "chat",
     services: list[dict] | None = None,
+    network: str = "on",
+    network_hosts: list[str] | None = None,
 ) -> str:
     sandbox = (
         "Commands run in an isolated Linux container with the repository at the working directory. "
@@ -96,7 +107,9 @@ def build_system_prompt(
         if sandbox_kind == "docker"
         else "Commands run directly on the user's machine in the worktree (no container)."
     )
-    sandbox += environment_summary(services or [], context.get("setup_failed"))
+    if sandbox_kind != "docker":
+        network = "on"  # nothing limits it there
+    sandbox += environment_summary(services or [], context.get("setup_failed"), network, network_hosts)
     parts = [
         BASE,
         MODE_RULES.get(mode, MODE_RULES["review"]),

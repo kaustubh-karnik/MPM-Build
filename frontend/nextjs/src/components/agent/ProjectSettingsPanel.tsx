@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 
 import { RichText } from "@/components/agent/RichText";
 import ServicesEditor, { ServiceRow, fromServiceRows, parseEnv, toServiceRows } from "@/components/agent/ServicesEditor";
-import { MODE_INFO, Mode, PermissionRule, Project, ProjectMemory, agentApi } from "@/lib/agent";
+import { MODE_INFO, Mode, NetworkMode, PermissionRule, Project, ProjectMemory, agentApi } from "@/lib/agent";
 
 export function ProjectSettingsPanel({
   project,
@@ -28,7 +28,8 @@ export function ProjectSettingsPanel({
   const [cleanVerify, setCleanVerify] = useState(s.clean_verify === undefined ? "auto" : s.clean_verify ? "on" : "off");
   const [image, setImage] = useState(s.sandbox_image ?? "");
   const [services, setServices] = useState<ServiceRow[]>(() => toServiceRows(s.services));
-  const [network, setNetwork] = useState<"on" | "off">(s.network ?? "on");
+  const [network, setNetwork] = useState<NetworkMode>(s.network ?? "on");
+  const [networkHosts, setNetworkHosts] = useState((s.network_hosts ?? []).join("\n"));
   const [instructions, setInstructions] = useState(s.instructions ?? "");
   const [envText, setEnvText] = useState(Object.entries(s.env ?? {}).map(([k, v]) => `${k}=${v}`).join("\n"));
   const [rules, setRules] = useState<PermissionRule[]>(s.permission_rules ?? []);
@@ -69,6 +70,7 @@ export function ProjectSettingsPanel({
           review: review === "on" ? undefined : false,
           clean_verify: cleanVerify === "auto" ? undefined : cleanVerify === "on",
           network,
+          network_hosts: networkHosts.split(/[\s,]+/).filter(Boolean),
           instructions: instructions || undefined,
           env,
           permission_rules: rules,
@@ -79,6 +81,7 @@ export function ProjectSettingsPanel({
         },
       });
       setServices(toServiceRows(saved.settings.services));
+      setNetworkHosts((saved.settings.network_hosts ?? []).join("\n"));
       onSaved(saved);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -159,12 +162,23 @@ export function ProjectSettingsPanel({
           </label>
           <label className="auth-label">
             Network in sandbox
-            <select className="auth-input" value={network} onChange={(e) => setNetwork(e.target.value as "on" | "off")}>
-              <option value="on">On</option>
+            <select className="auth-input" value={network} onChange={(e) => setNetwork(e.target.value as NetworkMode)}>
+              <option value="packages">Package sites only (recommended)</option>
+              <option value="on">Open internet</option>
               <option value="off">Off</option>
             </select>
           </label>
         </div>
+        {network === "packages" && (
+          <label className="auth-label">
+            Other sites commands may reach (one per line, e.g. github.com or *.example.com)
+            <textarea className="auth-input drawer__mono" rows={2} value={networkHosts} onChange={(e) => setNetworkHosts(e.target.value)} />
+            <span className="auth-hint">
+              PyPI, npm, Go, crates.io, RubyGems, Maven, Gradle, Packagist and NuGet are already allowed. Sites where anyone can upload, such as
+              github.com, could be used to send your code elsewhere.
+            </span>
+          </label>
+        )}
         <ServicesEditor rows={services} onChange={setServices} />
         <label className="auth-label">
           Confirm finished tasks in a clean environment (catches undeclared dependencies; runs setup and tests again)

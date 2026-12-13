@@ -54,7 +54,7 @@ def docker(monkeypatch, tmp_path):
 
     sb.set_docker_transport_override(httpx.MockTransport(handle))
     box = sb.DockerSandbox(
-        sb.SandboxSpec(session_id="sess12345678abcd", image="mpm-sandbox:latest", network=False,
+        sb.SandboxSpec(session_id="sess12345678abcd", image="mpm-sandbox:latest", network="off",
                        worktree=str(tmp_path), git_common_dir=str(tmp_path / ".git")),
         container_id="c1",
     )  # fmt: skip

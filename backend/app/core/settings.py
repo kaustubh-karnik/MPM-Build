@@ -89,6 +89,10 @@ class MpmSettings(BaseSettings):
     # Docker network of sandboxes that have internet access. Compose sets one where containers can't reach
     # each other; on Docker's default "bridge" a session could open another session's database.
     sandbox_network: str = "bridge"
+    # For projects limited to package sites (app/egress): the volume with the proxy's socket, and the image relays
+    # run from. Compose sets the volume; without it the setting isn't available.
+    egress_volume: str | None = None
+    egress_image: str = "mpm-api:local"
     sandbox_cpus: float = 2.0
     sandbox_memory_mb: int = 4096
     # Stop a session's sandbox after this many idle minutes (0: never). A stopped sandbox keeps

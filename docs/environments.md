@@ -25,6 +25,27 @@ Limits: 4 services per project, 512 MB each unless you change it, 4 GB together.
 
 After a task's tests pass, MPM checks them again in a [second, clean environment](delivery-and-tasks.md#baseline-and-verification-gate) with its own services. While that runs, a session can use twice the memory, and the setup command runs again. You can turn it off in the project settings.
 
+## Internet access
+
+**Network in sandbox** has three settings:
+
+| Setting | What commands can reach |
+|---|---|
+| **Package sites only** (default for new projects) | Package registries, plus the sites you list |
+| **Open internet** | Everything, including your local network. Projects added before this setting existed keep it |
+| **Off** | Nothing |
+
+With **Package sites only**, installing dependencies works, but a malicious package or a misled agent can't send your code to a site of its choice. Allowed: PyPI, npm, Yarn, nodejs.org, Go, crates.io, static.rust-lang.org, RubyGems, Maven Central, Gradle, Packagist and NuGet.
+
+When something else is needed, the command's output says so: `blocked by this project's network limit: cdn.example.com is not on this project's list of allowed sites`. Add the site in the project settings. `*.example.com` allows its subdomains, and `npm.example.com:8443` another port.
+
+- Think twice before adding a site where anyone can upload, such as `github.com`: code can be sent there too. Packages that download a ready-made binary from GitHub during install, and PHP packages from Packagist, do need it.
+- Only HTTPS works, and only through the proxy that MPM announces in `HTTPS_PROXY` (and `MAVEN_OPTS` and `GRADLE_OPTS`). Programs that ignore it, such as git over SSH, need **Open internet**. So do sites on your private network.
+- Services for tests are not affected: tests reach them directly.
+- It narrows the risk but doesn't remove it: several registries accept uploads from anyone with an account.
+
+How it works: the sandbox has no network card. A small relay next to it passes connections through a socket file to MPM's proxy, which checks the site's name, that its address is public, and that the encrypted connection is really for that site.
+
 ## Your own sandbox image
 
 The default image has Python, Node 20 and Go. For anything else, set **Sandbox image** to an image with your toolchain. MPM downloads it if this machine doesn't have it.
@@ -47,6 +68,7 @@ The run stops before the first model call, so it costs nothing, and the message 
 
 | Message | Usual cause |
 |---|---|
+| `blocked by this project's network limit` | See [Internet access](#internet-access). It appears in a command's output, not as an error of its own |
 | `it stopped with exit code …` | A wrong variable; see the log lines |
 | `needs more than … MB of memory` | Raise the service's memory limit |
 | `its health check fails` | The check command is wrong for this image, or the service needs longer than 2 minutes |

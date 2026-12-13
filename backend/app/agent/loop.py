@@ -714,6 +714,8 @@ class Agent:
             extra_instructions=self.info.project_settings.get("instructions"),
             tools_text=None if model.native_tools else tools_prompt(tools), kind=self.info.kind,
             services=(self.info.project_settings.get("services") or []) if isinstance(self.sandbox, DockerSandbox) else [],
+            network=self.info.project_settings.get("network", "on"),
+            network_hosts=self.info.project_settings.get("network_hosts"),
         )  # fmt: skip
         if model.native_tools:
             request = ChatRequest(messages=[Message.system(system), *history], tools=tools)

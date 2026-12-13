@@ -133,7 +133,7 @@ async def create_project(payload: ProjectCreate, _admin: User = Depends(require_
     with session_scope() as db:
         project = Project(
             id=project_id, name=name, source=payload.source, repo_path=str(repo), remote_url=remote,
-            base_branch=branch, default_mode="review", settings={}, profile=profile,
+            base_branch=branch, default_mode="review", settings=projects.new_project_settings(), profile=profile,
         )  # fmt: skip
         db.add(project)
         db.flush()

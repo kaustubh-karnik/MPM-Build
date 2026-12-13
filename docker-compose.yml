@@ -37,6 +37,7 @@ x-backend: &backend
     MPM_DOCKER_HOST: tcp://docker-gate:2375
     MPM_SANDBOX_WORKSPACES_VOLUME: ${COMPOSE_PROJECT_NAME}_workspaces
     MPM_SANDBOX_NETWORK: ${COMPOSE_PROJECT_NAME}_sandboxes
+    MPM_EGRESS_VOLUME: ${COMPOSE_PROJECT_NAME}_egress
     MPM_HOST_PROJECTS_DIR: ${MPM_HOST_PROJECTS_DIR:-}
   volumes:
     - mpm-data:/data
@@ -55,6 +56,8 @@ x-backend: &backend
     redis:
       condition: service_healthy
     docker-gate:
+      condition: service_healthy
+    egress-proxy:
       condition: service_healthy
 
 services:
@@ -143,6 +146,7 @@ services:
       MPM_INSTALL: ${COMPOSE_PROJECT_NAME}
       MPM_SANDBOX_WORKSPACES_VOLUME: ${COMPOSE_PROJECT_NAME}_workspaces
       MPM_SANDBOX_NETWORK: ${COMPOSE_PROJECT_NAME}_sandboxes
+      MPM_EGRESS_VOLUME: ${COMPOSE_PROJECT_NAME}_egress
       MPM_SANDBOX_CPUS: ${MPM_SANDBOX_CPUS:-2}
       MPM_SANDBOX_MEMORY_MB: ${MPM_SANDBOX_MEMORY_MB:-4096}
       MPM_HOST_PROJECTS_DIR: ${MPM_HOST_PROJECTS_DIR:-}
@@ -157,6 +161,26 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+
+  # Internet access for sandboxes limited to package sites (backend/app/egress). Sandboxes reach it through a
+  # socket in the `egress` volume, not over a network. It has no secrets and can't reach MPM's other services.
+  egress-proxy:
+    image: mpm-api:local
+    pull_policy: never
+    restart: unless-stopped
+    command: ["python", "-m", "app.egress.proxy"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - egress:/egress
+    networks:
+      - egress
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s = socket.socket(socket.AF_UNIX); s.connect('/egress/proxy.sock')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
   # Not a service: `make sandbox-image` builds the image sandboxes run from.
   sandbox-image:
@@ -205,6 +229,8 @@ networks:
   default:
   docker-control:
     internal: true
+  # Only the egress proxy: away from Postgres, Redis and the gate.
+  egress:
   # Sandboxes get internet access here but can't reach each other (or their services).
   sandboxes:
     name: ${COMPOSE_PROJECT_NAME}_sandboxes
@@ -217,6 +243,8 @@ volumes:
   # Fixed name: sandbox containers mount it by name through the Docker API.
   workspaces:
     name: ${COMPOSE_PROJECT_NAME}_workspaces
+  egress:
+    name: ${COMPOSE_PROJECT_NAME}_egress
   ollama:
   caddy-data:
   caddy-config:
