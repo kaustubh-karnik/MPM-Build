@@ -8,6 +8,7 @@ from pathlib import Path
 
 from app.agent.sandbox import DockerSandbox, SandboxSpec
 from app.agent.services import clean_services
+from app.core.settings import get_mpm_settings
 from app.db.models import AgentSession, Project
 from app.db.session import session_scope
 
@@ -51,7 +52,7 @@ async def main() -> None:
         db.flush()
         db.add(AgentSession(id=ID, project_id=ID, status="running", worktree_path=str(TREE), branch="x", base_commit="x"))
     services = clean_services([{"image": "redis:7-alpine"}])
-    spec = SandboxSpec(session_id=ID, image="mpm-sandbox:latest", network="packages", network_hosts=["example.com"], worktree=str(TREE), services=services)
+    spec = SandboxSpec(session_id=ID, image=get_mpm_settings().sandbox_image, network="packages", network_hosts=["example.com"], worktree=str(TREE), services=services)
     box = DockerSandbox(spec)
     failed = []
     try:

@@ -132,6 +132,7 @@ jobs:
       contents: read
       packages: read
     strategy:
+      fail-fast: false # a failure on one says nothing about the other
       matrix:
         runner: [ubuntu-latest, ubuntu-24.04-arm]
     env:
