@@ -2,9 +2,9 @@
 
 Notable changes to MPM. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor version can contain breaking changes; they are listed under **Upgrading**.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-13
 
-The first version meant for others to install: 0.2.0.
+The first version meant for others to install.
 
 ### Added
 

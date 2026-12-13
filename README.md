@@ -17,7 +17,7 @@ A self-hosted coding agent. Connect any LLM, point it at your repositories, and 
 
 <a href="#-benchmarks"><img src="https://img.shields.io/badge/%E2%96%B6%20Benchmarks-C2410C?style=for-the-badge&labelColor=0D0D0D" alt="Benchmarks" /></a> <a href="ARCHITECTURE.md"><img src="https://img.shields.io/badge/Architecture-0891B2?style=for-the-badge" alt="Architecture" /></a> <a href="docs/agent-context-and-memory.md"><img src="https://img.shields.io/badge/Context%20%26%20memory-6366F1?style=for-the-badge" alt="Context and memory" /></a> <a href="docs/delivery-and-tasks.md"><img src="https://img.shields.io/badge/Tasks%20%26%20delivery-059669?style=for-the-badge" alt="Tasks and delivery" /></a>
 
-<a href="https://github.com/kaustubh-karnik/syrus-2026/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kaustubh-karnik/syrus-2026/ci.yml?branch=main&style=for-the-badge&label=CI&labelColor=0D0D0D&color=059669" alt="CI" /></a> <a href="#-benchmarks"><img src="https://img.shields.io/badge/ShopStack-9%2F9%20verified-059669?style=for-the-badge&labelColor=0D0D0D" alt="ShopStack benchmark: 9 of 9 verified" /></a> <img src="https://img.shields.io/badge/python-3.12-D97706?style=for-the-badge&labelColor=0D0D0D" alt="Python 3.12" /> <img src="https://img.shields.io/badge/self--hosted-docker%20compose-0891B2?style=for-the-badge&labelColor=0D0D0D" alt="Self-hosted with Docker Compose" /> <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-525252?style=for-the-badge&labelColor=0D0D0D" alt="License: Apache 2.0" /></a> <a href="https://github.com/kaustubh-karnik/syrus-2026/commits/main"><img src="https://img.shields.io/github/last-commit/kaustubh-karnik/syrus-2026?style=for-the-badge&labelColor=0D0D0D&color=6366F1" alt="Last commit" /></a>
+<a href="https://github.com/kaustubh-karnik/MPM-Build/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kaustubh-karnik/MPM-Build/ci.yml?branch=main&style=for-the-badge&label=CI&labelColor=0D0D0D&color=059669" alt="CI" /></a> <a href="#-benchmarks"><img src="https://img.shields.io/badge/ShopStack-9%2F9%20verified-059669?style=for-the-badge&labelColor=0D0D0D" alt="ShopStack benchmark: 9 of 9 verified" /></a> <img src="https://img.shields.io/badge/python-3.12-D97706?style=for-the-badge&labelColor=0D0D0D" alt="Python 3.12" /> <img src="https://img.shields.io/badge/self--hosted-docker%20compose-0891B2?style=for-the-badge&labelColor=0D0D0D" alt="Self-hosted with Docker Compose" /> <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-525252?style=for-the-badge&labelColor=0D0D0D" alt="License: Apache 2.0" /></a> <a href="https://github.com/kaustubh-karnik/MPM-Build/commits/main"><img src="https://img.shields.io/github/last-commit/kaustubh-karnik/MPM-Build?style=for-the-badge&labelColor=0D0D0D&color=6366F1" alt="Last commit" /></a>
 
 <br />
 <br />
@@ -275,12 +275,12 @@ Open **http://localhost:3000**, then:
 Each release from 0.2.0 on has ready-made images for amd64 and arm64. Get the files of that version, then use `make install` in place of `make up`:
 
 ```bash
-git clone --branch v0.2.0 https://github.com/kaustubh-karnik/syrus-2026.git mpm && cd mpm
+git clone --branch v0.2.0 https://github.com/kaustubh-karnik/MPM-Build.git && cd MPM-Build
 make env
 make install   # downloads the images, then starts MPM
 ```
 
-It needs Docker Compose 2.24 or newer. Without `make`, run `docker compose -f docker-compose.yml -f compose.release.yml up -d`, and pass both files whenever you run `up` again. See the [releases](https://github.com/kaustubh-karnik/syrus-2026/releases) for what is available.
+It needs Docker Compose 2.24 or newer. Without `make`, run `docker compose -f docker-compose.yml -f compose.release.yml up -d`, and pass both files whenever you run `up` again. See the [releases](https://github.com/kaustubh-karnik/MPM-Build/releases) for what is available.
 
 </details>
 
