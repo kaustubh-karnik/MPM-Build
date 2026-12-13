@@ -1,0 +1,56 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security problem?** Please don't report it here. Use **Security → Report a vulnerability** instead.
+
+        Issues are public: remove API keys, tokens and private code from everything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Add a project with …
+        2. Start a task …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release, or the output of `git rev-parse --short HEAD`
+    validations:
+      required: true
+  - type: dropdown
+    id: setup
+    attributes:
+      label: How do you run MPM?
+      options:
+        - Docker Compose on Linux
+        - Docker Desktop on Windows
+        - Docker Desktop on macOS
+        - Without Docker (make run-all)
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Provider and model
+      description: If the problem happened while the agent was working
+      placeholder: e.g. Gemini, gemini-3-flash
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        For example the output of `docker compose logs --tail=100 api worker docker-gate egress-proxy`
+      render: text

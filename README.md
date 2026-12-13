@@ -17,7 +17,7 @@ A self-hosted coding agent. Connect any LLM, point it at your repositories, and 
 
 <a href="#-benchmarks"><img src="https://img.shields.io/badge/%E2%96%B6%20Benchmarks-C2410C?style=for-the-badge&labelColor=0D0D0D" alt="Benchmarks" /></a> <a href="ARCHITECTURE.md"><img src="https://img.shields.io/badge/Architecture-0891B2?style=for-the-badge" alt="Architecture" /></a> <a href="docs/agent-context-and-memory.md"><img src="https://img.shields.io/badge/Context%20%26%20memory-6366F1?style=for-the-badge" alt="Context and memory" /></a> <a href="docs/delivery-and-tasks.md"><img src="https://img.shields.io/badge/Tasks%20%26%20delivery-059669?style=for-the-badge" alt="Tasks and delivery" /></a>
 
-<a href="https://github.com/kaustubh-karnik/syrus-2026/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kaustubh-karnik/syrus-2026/ci.yml?branch=main&style=for-the-badge&label=CI&labelColor=0D0D0D&color=059669" alt="CI" /></a> <a href="#-benchmarks"><img src="https://img.shields.io/badge/ShopStack-9%2F9%20verified-059669?style=for-the-badge&labelColor=0D0D0D" alt="ShopStack benchmark: 9 of 9 verified" /></a> <img src="https://img.shields.io/badge/python-3.12-D97706?style=for-the-badge&labelColor=0D0D0D" alt="Python 3.12" /> <img src="https://img.shields.io/badge/self--hosted-docker%20compose-0891B2?style=for-the-badge&labelColor=0D0D0D" alt="Self-hosted with Docker Compose" /> <a href="https://github.com/kaustubh-karnik/syrus-2026/commits/main"><img src="https://img.shields.io/github/last-commit/kaustubh-karnik/syrus-2026?style=for-the-badge&labelColor=0D0D0D&color=6366F1" alt="Last commit" /></a>
+<a href="https://github.com/kaustubh-karnik/syrus-2026/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kaustubh-karnik/syrus-2026/ci.yml?branch=main&style=for-the-badge&label=CI&labelColor=0D0D0D&color=059669" alt="CI" /></a> <a href="#-benchmarks"><img src="https://img.shields.io/badge/ShopStack-9%2F9%20verified-059669?style=for-the-badge&labelColor=0D0D0D" alt="ShopStack benchmark: 9 of 9 verified" /></a> <img src="https://img.shields.io/badge/python-3.12-D97706?style=for-the-badge&labelColor=0D0D0D" alt="Python 3.12" /> <img src="https://img.shields.io/badge/self--hosted-docker%20compose-0891B2?style=for-the-badge&labelColor=0D0D0D" alt="Self-hosted with Docker Compose" /> <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-525252?style=for-the-badge&labelColor=0D0D0D" alt="License: Apache 2.0" /></a> <a href="https://github.com/kaustubh-karnik/syrus-2026/commits/main"><img src="https://img.shields.io/github/last-commit/kaustubh-karnik/syrus-2026?style=for-the-badge&labelColor=0D0D0D&color=6366F1" alt="Last commit" /></a>
 
 <br />
 <br />
@@ -44,6 +44,8 @@ A self-hosted coding agent. Connect any LLM, point it at your repositories, and 
 - [Project structure](#-project-structure)
 - [Development](#-development)
 - [Roadmap](#-roadmap)
+- [Contributing](#-contributing)
+- [License](#-license)
 - [History](#-history)
 
 ---
@@ -395,6 +397,7 @@ In every mode, dangerous commands (`rm -rf /`, `git push --force`, `curl … | s
 | **Approvals** | A convenience, not a boundary: running tests already runs code the agent wrote. The sandbox is the boundary. "Always allow" covers that exact command only |
 | **Docker** | Only the gate has the Docker socket. It refuses privileged containers, host folders, host networks, root commands and any container that isn't this install's sandbox, so taking over the worker doesn't give away the machine. It has no secrets and no internet access |
 | **Git** | Commits go through the agent's `git_commit` tool, run in the worker with hooks and `core.fsmonitor` disabled, against a git dir the worker recorded itself |
+| **Telemetry** | None. MPM contacts only the model providers, GitHub, Jira and package or image registries you use |
 | **Health** | `GET /healthz` (process up), `GET /readyz` (database and Redis reachable), `GET /api/system/status` (signed in; includes the worker heartbeat) |
 
 > [!WARNING]
@@ -427,7 +430,8 @@ MPM-Build/
 ├── docs/                    # design documents and README assets
 ├── scripts/make_env.py
 ├── docker-compose.yml
-└── Makefile
+├── Makefile
+└── LICENSE, SECURITY.md, CONTRIBUTING.md, CHANGELOG.md, CODE_OF_CONDUCT.md
 ```
 
 ---
@@ -466,9 +470,21 @@ make benchmark-export PROJECT=<project> NAME="<run name>"      # snapshot a proj
 
 ---
 
+## 🤝 Contributing
+
+Bug reports, fixes and ideas are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains the setup and what a good change looks like, and [CHANGELOG.md](CHANGELOG.md) lists what changed. Please follow the [code of conduct](CODE_OF_CONDUCT.md), and report vulnerabilities [privately](SECURITY.md).
+
+---
+
 ## 📜 History
 
 MPM started as v0.1, a LangGraph pipeline that turned Jira tickets into patches through a fixed chain of agents. It was rebuilt in phases into the agent described here, and the v0.1 code was removed once task mode covered it. Its repository profiler and symbol graph live on in `backend/app/retrieval`; the rest is in the git history.
+
+---
+
+## 📄 License
+
+[Apache License 2.0](LICENSE). You can use, change and sell it, as long as you keep the license and copyright notices and say what you changed.
 
 ---
 
