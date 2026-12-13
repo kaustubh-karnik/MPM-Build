@@ -474,10 +474,9 @@ class Agent:
             first = next((r.content for r in rows if r.role == "user"), "") or ""
             # What the user said later counts too; MPM's own notes (which start with a tag) don't.
             later = [w for w in ctx_mod.verbatim_user_messages(rows) if w != first.strip()]
-            diff = await asyncio.to_thread(gitops.diff_text, self.info.worktree, self.info.base_commit)
             review, stats = await asyncio.wait_for(
                 reviewer.run(
-                    ctx, ticket="\n\n".join([first, *later]), diff=diff, files=files, gate=gate,
+                    ctx, ticket="\n\n".join([first, *later]), files=files, gate=gate,
                     baseline=(self.info.task or {}).get("baseline"), risky=gate.get("risks") or [], session_model=self.info.model_ref,
                 ), reviewer.TIMEOUT_SECONDS,
             )  # fmt: skip

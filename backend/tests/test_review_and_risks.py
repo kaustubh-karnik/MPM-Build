@@ -172,6 +172,16 @@ def test_findings_must_quote_code_that_exists(tmp_path):
     assert result["dropped"] == 6
 
 
+def test_quote_copied_from_the_diff_still_counts(tmp_path):
+    """From a real review: a correct finding was dropped because its quote had the diff's markers."""
+    (tmp_path / "f.js").write_text("const a = 1;\n    avatar: user.profile ? user.profile.avatar : null,\n    bio: x,\n")
+    files = diff("f.js", "-    avatar: user.profile.avatar,", "+    avatar: user.profile ? user.profile.avatar : null,", "-  old();")
+    quote = "-    avatar: user.profile.avatar,\n-    bio: user.profile.bio,\n+    avatar: user.profile ? user.profile.avatar : null,"
+    quotes = [quote, "- old();", "+ made.up();", "-", "+"]
+    result = reviewer.check({"requirements": [], "findings": [finding("medium", "f.js", 7, q) for q in quotes]}, tmp_path, files)
+    assert [f["line"] for f in result["findings"]] == [2, None] and result["dropped"] == 3
+
+
 def test_unknown_statuses_and_unexplained_objections_count_as_unclear(tmp_path):
     raw = {"requirements": [{"requirement": "a", "status": "done"}, {"requirement": "b", "status": "not_met"}, {"status": "met"}], "findings": None}
     result = reviewer.check(raw, tmp_path, [])
@@ -197,6 +207,13 @@ def test_changed_files_are_attached_as_far_as_they_fit(tmp_path):
     files = [*diff("a.py", "+x"), *diff("b.py", "+x"), *diff("new.py", "+x", mode="new file mode 100644"), *diff("../out.py", "+x"), *diff("gone.py", "+x")]
     assert reviewer.attachments(tmp_path, files, 500) == '<file path="a.py">\nsmall = 1\n\n</file>'
     assert reviewer.attachments(tmp_path, files, -5) == ""
+
+
+def test_lock_file_does_not_push_out_the_real_change():
+    """From a real review: an unrequested dependency went unseen behind 7,600 lines of package-lock.json."""
+    lock = diff("node/package-lock.json", *["+    \"resolved\": \"x\","] * 7000, mode="new file mode 100644")
+    text = reviewer.readable_diff([*lock, *diff("node/package.json", '+    "sqlite3": "^5.1.6",')])
+    assert '+    "sqlite3"' in text and "resolved" not in text and "+7000 -0 lines: left out" in text and len(text) < 600
 
 
 def test_long_diff_is_cut_and_says_so():

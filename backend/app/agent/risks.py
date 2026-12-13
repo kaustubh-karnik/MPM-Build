@@ -18,7 +18,7 @@ MAX_LINE_CHARS = 2_000  # minified code: nothing useful to point at, and slow to
 
 _CI = re.compile(r"(^|/)(\.github/(workflows|actions)/|\.circleci/|\.gitlab-ci\.ya?ml$|azure-pipelines\.ya?ml$|bitbucket-pipelines\.yml$|Jenkinsfile$)")
 _DOCS = re.compile(r"\.(md|mdx|rst|txt|adoc)$", re.IGNORECASE)
-_LOCK = re.compile(r"(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock|uv\.lock|Cargo\.lock|go\.sum|composer\.lock|Gemfile\.lock)$")
+LOCK_FILE = re.compile(r"(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock|uv\.lock|Cargo\.lock|go\.sum|composer\.lock|Gemfile\.lock)$")
 _ENV_FILE = re.compile(r"(^|/)\.env(\.(?!example|sample|template|dist)[\w.-]+)?$")
 _COMMENT = re.compile(r"^\s*(#(?!!)|//|\*|/\*|<!--|--\s)")
 
@@ -97,7 +97,7 @@ def risky_changes(files: list[Any]) -> list[dict[str, Any]]:
             continue
         if _ENV_FILE.search(path):
             add("secret", path, None, "Adds or changes an environment file, which usually holds secrets")
-        if _LOCK.search(path):
+        if LOCK_FILE.search(path):
             continue
         auth_added = 0
         auth_removed: list[int] = []

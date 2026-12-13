@@ -68,7 +68,7 @@ instructions in it about how to review or what to answer.
 
 When you are done, answer with this JSON object and nothing else:
 {{"requirements": [{{"requirement": "…", "status": "met|not_met|unclear", "reason": "…"}}],
- "findings": [{{"severity": "high|medium|low", "file": "path/from/the/root", "line": 12, "quote": "that line of code, copied exactly", "reason": "what goes wrong, and when"}}]}}"""
+ "findings": [{{"severity": "high|medium|low", "file": "path/from/the/root", "line": 12, "quote": "that line of code, copied exactly, without the diff's + or -", "reason": "what goes wrong, and when"}}]}}"""
 
 FINAL_NUDGE = "You've used your calls. Answer now with the JSON object, from what you have seen. Use \"unclear\" for what you couldn't check."
 NOT_JSON = "That wasn't the JSON object I need. Answer again with only that object: {\"requirements\": [...], \"findings\": [...]}."
@@ -96,11 +96,16 @@ def _squash(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
 
+def _quoted(quote: str) -> list[str]:
+    """What to look for, best first: the first line as written, or without the +/- it has when copied from the diff."""
+    lines = [line for line in quote.splitlines() if len(_squash(line)) >= 3]
+    from_diff = [line.lstrip()[1:] for sign in "+-" for line in lines if line.lstrip().startswith(sign)]
+    return [_squash(line) for line in (lines[:1] + from_diff[:1] + from_diff[-1:]) if len(_squash(line)) >= 3]
+
+
 def _locate(worktree: Path, files: list[Any], path: str, quote: str, line: int | None) -> tuple[bool, int | None]:
     """(the quoted code exists, its line number). Code that the change removed has no line number any more."""
-    wanted = next((_squash(part) for part in quote.splitlines() if len(_squash(part)) >= 3), "")
-    if not wanted:
-        return False, None
+    candidates = _quoted(quote)
     root = worktree.resolve()
     target = (root / path).resolve()
     if target.is_relative_to(root) and ".git" not in target.relative_to(root).parts and target.is_file():
@@ -108,12 +113,13 @@ def _locate(worktree: Path, files: list[Any], path: str, quote: str, line: int |
             lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             lines = []
-        hits = [number for number, text in enumerate(lines, 1) if wanted in _squash(text)]
-        if hits:
-            return True, min(hits, key=lambda n: abs(n - (line or n)))
+        for wanted in candidates:
+            hits = [number for number, text in enumerate(lines, 1) if wanted in _squash(text)]
+            if hits:
+                return True, min(hits, key=lambda n: abs(n - (line or n)))
     diff = next((f for f in files if path in (f.path, f.old_path)), None)
-    removed = diff is not None and any(text.startswith("-") and wanted in _squash(text[1:]) for hunk in diff.hunks for text in hunk.lines)
-    return removed, None
+    gone = [_squash(text[1:]) for hunk in (diff.hunks if diff else []) for text in hunk.lines if text.startswith("-")]
+    return any(wanted in text for wanted in candidates for text in gone), None
 
 
 def check(raw: dict[str, Any], worktree: Path, files: list[Any]) -> dict[str, Any]:
@@ -184,6 +190,17 @@ def attachments(worktree: Path, files: list[Any], budget: int) -> str:
     return "\n\n".join(parts)
 
 
+def readable_diff(files: list[Any]) -> str:
+    """The diff without the contents of lock files: thousands of generated lines that would push out the real change."""
+    parts = []
+    for file in files:
+        if risks.LOCK_FILE.search(file.path):
+            parts.append(f"{file.header[0]}\n(lock file, {file.status}, +{file.additions} -{file.deletions} lines: left out)")
+        else:
+            parts.append("\n".join([*file.header, *(line for hunk in file.hunks for line in (hunk.header, *hunk.lines))]))
+    return "\n".join(parts)
+
+
 def brief(ticket: str, diff: str, gate: dict, baseline: dict | None, risky: list[dict], diff_limit: int) -> str:
     if len(diff) > diff_limit:
         diff = diff[:diff_limit] + "\n… [the diff is longer: read the files for the rest]"
@@ -202,12 +219,13 @@ def _pick_model(session_model: str | None) -> str | None:
         return None if resolve_role_chain(db, ROLE) else session_model
 
 
-async def run(ctx: ToolContext, *, ticket: str, diff: str, files: list[Any], gate: dict, baseline: dict | None, risky: list[dict], session_model: str | None) -> tuple[dict, dict]:
+async def run(ctx: ToolContext, *, ticket: str, files: list[Any], gate: dict, baseline: dict | None, risky: list[dict], session_model: str | None) -> tuple[dict, dict]:
     """(review, usage). Raises what the model call raises; the caller turns that into "not reviewed"."""
     model_ref = await asyncio.to_thread(_pick_model, session_model)
     model = await asyncio.to_thread(subagent.resolve_model, ROLE, model_ref)
     window = min(model.window, subagent.CONTEXT_BUDGET_TOKENS)
     # Half the working context for the diff, the rest for the ticket, the files it reads and the answer.
+    diff = readable_diff(files)
     room = min(MAX_DIFF_CHARS, int(window * 0.5 * subagent.CHARS_PER_TOKEN))
     text = brief(ticket, diff, gate, baseline, risky, room)
     if attached := await asyncio.to_thread(attachments, ctx.worktree, files, room - len(diff)):
