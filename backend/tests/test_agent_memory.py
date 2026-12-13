@@ -109,14 +109,13 @@ def test_reflection_suggests_user_accepts_and_next_session_loads_it(agent_client
     created = agent_client.post(f"/api/projects/{project['id']}/sessions", json={"message": "fix coupons"}).json()
     wait_idle(agent_client, created["id"])
 
-    suggestions = []
-    for _ in range(50):  # reflection runs right after the session goes idle
-        suggestions = agent_client.get(f"/api/sessions/{created['id']}/memory").json()["suggestions"]
-        if suggestions:
-            break
-        import time
+    import time
 
+    # Reflection runs after the session goes idle, and the event is its last step: the suggestions are saved by then.
+    deadline = time.time() + 60
+    while time.time() < deadline and not any(e["type"] == "memory.suggested" for e in events(agent_client, created["id"])):
         time.sleep(0.1)
+    suggestions = agent_client.get(f"/api/sessions/{created['id']}/memory").json()["suggestions"]
     assert [s["title"] for s in suggestions] == ["Run tests with pytest -q"], "the injection attempt must be dropped"
     assert any(e["type"] == "memory.suggested" for e in events(agent_client, created["id"]))
     pending = agent_client.get(f"/api/projects/{project['id']}/memory").json()
