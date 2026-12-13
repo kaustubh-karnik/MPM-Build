@@ -1,8 +1,8 @@
 """Create or complete .env for docker compose (stdlib only).
 
 - No .env: copy .env.example and fill in generated secrets.
-- Existing .env: keep every line; only add or fill MPM_POSTGRES_PASSWORD and
-  MPM_MASTER_KEY when they are missing or empty. Never overwrites a set value.
+- Existing .env: keep every line; only add or fill MPM_POSTGRES_PASSWORD,
+  MPM_MASTER_KEY and MPM_SETUP_TOKEN when they are missing or empty. Never overwrites a set value.
 - A relative MPM_HOST_PROJECTS_DIR (like ./projects) is rewritten as the same folder's
   absolute path: sandbox containers are created through the Docker API, which needs it.
 """
@@ -25,6 +25,7 @@ def generated_values() -> dict[str, str]:
         "MPM_POSTGRES_PASSWORD": secrets.token_urlsafe(24),
         # Same format as cryptography's Fernet.generate_key().
         "MPM_MASTER_KEY": base64.urlsafe_b64encode(os.urandom(32)).decode("ascii"),
+        "MPM_SETUP_TOKEN": secrets.token_urlsafe(18),
     }
 
 
@@ -75,6 +76,11 @@ def main() -> None:
     ENV_PATH.write_text(text, encoding="utf-8")
     print(f"Wrote .env from {origin}: {', '.join(changed) or 'no changes'}.")
     print("Keep .env private and back up MPM_MASTER_KEY: stored secrets can't be decrypted without it.")
+
+    if any(item.endswith("MPM_SETUP_TOKEN") for item in changed):
+        token = re.search(r"^MPM_SETUP_TOKEN=(.*)$", text, re.MULTILINE).group(1)
+        print(f"\nSetup code for creating the first admin account: {token}")
+        print("The first-run page asks for it. An install that already has an account doesn't need it.")
 
 
 if __name__ == "__main__":

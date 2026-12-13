@@ -7,6 +7,7 @@ export interface AuthUser {
 
 export interface AuthStatus {
   setupRequired: boolean;
+  setupTokenRequired: boolean;
   authenticated: boolean;
   user: AuthUser | null;
 }
@@ -47,8 +48,8 @@ async function postJson(path: string, body: unknown, fallback: string): Promise<
   return (await response.json()) as AuthUser;
 }
 
-export function completeSetup(email: string, password: string, displayName: string): Promise<AuthUser> {
-  return postJson("/api/auth/setup", { email, password, displayName }, "Could not create the account.");
+export function completeSetup(email: string, password: string, displayName: string, setupToken: string): Promise<AuthUser> {
+  return postJson("/api/auth/setup", { email, password, displayName, setupToken }, "Could not create the account.");
 }
 
 export function login(email: string, password: string): Promise<AuthUser> {

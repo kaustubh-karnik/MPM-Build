@@ -376,7 +376,7 @@ export interface AgentEvent {
 const json = (body: unknown) => JSON.stringify(body);
 
 export const agentApi = {
-  environment: () => request<{ sandbox: "docker" | "local"; isolated: boolean; hasProjects: boolean }>("/api/agent/environment"),
+  environment: () => request<{ sandbox: "docker" | "local" | "refused"; isolated: boolean; problem: string | null; hasProjects: boolean }>("/api/agent/environment"),
   browse: (path?: string) => request<BrowseResult>(`/api/projects/browse${path ? `?path=${encodeURIComponent(path)}` : ""}`),
   projects: () => request<Project[]>("/api/projects"),
   project: (id: string) => request<Project>(`/api/projects/${id}`),

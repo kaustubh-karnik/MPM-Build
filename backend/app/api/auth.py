@@ -7,14 +7,16 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.auth.client_address import client_address
 from app.auth.deps import get_optional_user, require_user
+from app.auth.limits import login_limiter
 from app.auth.service import (
     AuthError,
     authenticate,
+    check_setup_token,
     create_api_token,
     create_initial_admin,
     end_session,
-    login_rate_limiter,
     normalize_email,
     setup_required,
     start_session,
@@ -39,6 +41,7 @@ class UserOut(BaseModel):
 
 class AuthStatus(BaseModel):
     setupRequired: bool
+    setupTokenRequired: bool = False
     authenticated: bool
     user: UserOut | None = None
 
@@ -47,6 +50,7 @@ class SetupRequest(BaseModel):
     email: str
     password: str
     displayName: str | None = None
+    setupToken: str | None = None
 
 
 class LoginRequest(BaseModel):
@@ -89,8 +93,11 @@ def _raise(exc: AuthError) -> None:
 
 @router.get("/status", response_model=AuthStatus)
 def auth_status(user: User | None = Depends(get_optional_user), db: Session = Depends(get_db)):
+    settings = get_mpm_settings()
+    needs_setup = setup_required(db)
     return AuthStatus(
-        setupRequired=setup_required(db),
+        setupRequired=needs_setup,
+        setupTokenRequired=needs_setup and (bool(settings.setup_token) or settings.is_public),
         authenticated=user is not None,
         user=UserOut.from_user(user) if user else None,
     )
@@ -100,6 +107,8 @@ def auth_status(user: User | None = Depends(get_optional_user), db: Session = De
 def first_run_setup(payload: SetupRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     """Create the first admin account. Only allowed while no users exist."""
     try:
+        if setup_required(db):
+            check_setup_token(payload.setupToken)
         user = create_initial_admin(db, payload.email, payload.password, payload.displayName)
     except AuthError as exc:
         _raise(exc)
@@ -110,18 +119,16 @@ def first_run_setup(payload: SetupRequest, request: Request, response: Response,
 
 @router.post("/login", response_model=UserOut)
 def login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
-    client = request.client.host if request.client else "unknown"
-    limiter_key = f"{client}|{normalize_email(payload.email)}"
-    if login_rate_limiter.is_blocked(limiter_key):
+    address, email = client_address(request), normalize_email(payload.email)
+    if not login_limiter.attempt(address, email):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail={"message": "Too many failed attempts. Try again in a few minutes."},
         )
     user = authenticate(db, payload.email, payload.password)
     if user is None:
-        login_rate_limiter.record_failure(limiter_key)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail={"message": "Invalid email or password"})
-    login_rate_limiter.reset(limiter_key)
+    login_limiter.succeeded(address, email)
     token = start_session(db, user, request.headers.get("user-agent"))
     _set_session_cookie(response, token)
     return UserOut.from_user(user)

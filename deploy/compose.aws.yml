@@ -4,6 +4,11 @@
 # The shared nginx reaches the web UI as http://mpm-web:3000 on the "edge" network.
 # The api and database stay off that network; nothing here publishes a public port.
 services:
+  api:
+    environment:
+      # The shared nginx is on a Docker network of this machine, which the api can't look up by name.
+      # Safe because neither web nor api publishes a public port here.
+      MPM_TRUSTED_PROXIES: ${MPM_TRUSTED_PROXIES:-web,172.16.0.0/12}
   web:
     container_name: mpm-web
     networks: [default, edge]

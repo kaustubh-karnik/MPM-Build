@@ -50,7 +50,10 @@ def _sessions(ids: list[str]) -> dict[str, tuple[str, object]]:
 
 async def sweep_sandboxes() -> SweepResult:
     result = SweepResult()
-    if await resolve_driver() != "docker":
+    try:
+        if await resolve_driver() != "docker":
+            return result
+    except DockerError:  # running without a sandbox is refused; sessions report why
         return result
     idle_minutes = get_mpm_settings().sandbox_idle_minutes
     try:

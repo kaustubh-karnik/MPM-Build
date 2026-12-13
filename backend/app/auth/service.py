@@ -1,8 +1,7 @@
 from __future__ import annotations
 
+import hmac
 import threading
-import time
-from collections import defaultdict, deque
 from datetime import timedelta
 
 from sqlalchemy import func, select
@@ -48,6 +47,22 @@ def user_count(db: Session) -> int:
 
 def setup_required(db: Session) -> bool:
     return user_count(db) == 0
+
+
+def check_setup_token(given: str | None) -> None:
+    """First-run setup is open to whoever gets there first, so it asks for the code from the install."""
+    settings = get_mpm_settings()
+    expected = (settings.setup_token or "").strip()
+    if not expected:
+        if settings.is_public:
+            raise AuthError(
+                "Other people can reach this MPM, so setup needs a setup code. Set MPM_SETUP_TOKEN in .env "
+                "(`make env` generates one), run `docker compose up -d`, and reload this page.",
+                status_code=403,
+            )
+        return
+    if not hmac.compare_digest((given or "").strip().encode(), expected.encode()):
+        raise AuthError("Wrong setup code. It is MPM_SETUP_TOKEN in the .env file on the server.", status_code=403)
 
 
 def create_initial_admin(db: Session, email: str, password: str, display_name: str | None) -> User:
@@ -138,35 +153,3 @@ def create_api_token(db: Session, user: User, name: str) -> tuple[ApiToken, str]
     db.add(record)
     db.commit()
     return record, token
-
-
-class LoginRateLimiter:
-    """In-memory limiter on failed logins per (client, email). Fine for a single API process."""
-
-    def __init__(self, max_failures: int = 10, window_seconds: int = 15 * 60):
-        self.max_failures = max_failures
-        self.window_seconds = window_seconds
-        self._failures: dict[str, deque[float]] = defaultdict(deque)
-        self._lock = threading.Lock()
-
-    def _prune(self, key: str, now: float) -> deque[float]:
-        bucket = self._failures[key]
-        while bucket and now - bucket[0] > self.window_seconds:
-            bucket.popleft()
-        return bucket
-
-    def is_blocked(self, key: str) -> bool:
-        with self._lock:
-            return len(self._prune(key, time.monotonic())) >= self.max_failures
-
-    def record_failure(self, key: str) -> None:
-        with self._lock:
-            now = time.monotonic()
-            self._prune(key, now).append(now)
-
-    def reset(self, key: str) -> None:
-        with self._lock:
-            self._failures.pop(key, None)
-
-
-login_rate_limiter = LoginRateLimiter()

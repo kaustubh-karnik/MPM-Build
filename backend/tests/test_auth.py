@@ -3,7 +3,7 @@ from tests.conftest import ADMIN
 
 def test_status_reports_setup_required_on_fresh_install(client):
     body = client.get("/api/auth/status").json()
-    assert body == {"setupRequired": True, "authenticated": False, "user": None}
+    assert body == {"setupRequired": True, "setupTokenRequired": False, "authenticated": False, "user": None}
 
 
 def test_setup_creates_admin_and_logs_in(client):

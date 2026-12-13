@@ -26,13 +26,13 @@ browser ──► web (Next.js :3000) ──/api/*──► api (FastAPI :8000) 
 |---|---|
 | `web` | Next.js 14 UI. Proxies `/api/*`, `/healthz` and `/readyz` to the API, so the login cookie stays first-party and one port is enough. |
 | `api` | FastAPI. REST and SSE endpoints; runs Alembic migrations on start. Listens on localhost only by default. |
-| `worker` | arq worker that runs agent sessions (`run_agent_session`) and writes a heartbeat. |
+| `worker` | arq worker that runs agent sessions (`run_agent_session`) and, next to them, writes a heartbeat, requeues lost jobs and runs the sandbox janitor. |
 | `postgres`, `redis` | State, and the job queue. Without Redis (local dev), runs happen as asyncio tasks inside the API. |
 | `socket-proxy` | Restricted Docker API (containers and exec only). The api and worker start sandboxes through it; the sandbox can't reach it. |
 | `sandbox-image` (build profile) | Builds `mpm-sandbox:latest`: Python, uv, pytest, Node, Go, ripgrep; non-root user. |
 | `ollama`, `caddy` (profiles) | Local models; HTTPS for a cloud VM. |
 
-Local development without Docker: SQLite in `./.mpm-data`, no Redis, and commands run as local subprocesses (`MPM_SANDBOX_DRIVER=local`, shown as a warning in the UI).
+Local development without Docker: SQLite in `./.mpm-data`, no Redis, and commands run as local subprocesses (`MPM_SANDBOX_DRIVER=local`, shown as a warning in the UI). MPM refuses to run commands that way when other people can reach it, unless `MPM_ALLOW_UNSANDBOXED=true`.
 
 ## 2. Backend layout (`backend/app`)
 
@@ -66,7 +66,7 @@ Local development without Docker: SQLite in `./.mpm-data`, no Redis, and command
 ## 3. A session, end to end
 
 1. **Create.** `POST /api/projects/{id}/sessions` creates a git worktree on a new branch `mpm/<slug>-<id6>` from the base branch (fetched from `origin` first for cloned projects). It snapshots the instructions, memory index and repo map into `context`, then saves the first user message.
-2. **Dispatch.** `runner.dispatch` marks the session queued and either enqueues an arq job or starts an asyncio task. On startup, runs left `running` are marked `interrupted`; the user can resume them.
+2. **Dispatch.** `runner.dispatch` marks the session queued and either enqueues an arq job or starts an asyncio task. A job runs only if it can move the session from `queued` to `running`, so duplicate jobs are harmless. The worker uses that to queue sessions again that have waited over 2 minutes, in case Redis lost the job. On startup, runs left `running` are marked `interrupted`; the user can resume them.
 3. **Run** (`loop.run_session` → `Agent.run`):
    - **Sandbox.** Ensure the sandbox: a Docker container with only this worktree mounted read-write and the repo's `.git` read-only. No capabilities, CPU and memory limits, network optional, no tokens in its environment. The project's setup command runs once per container: again if the container has to be recreated (deleted by hand, or replaced because the project's image, services, variables, network or setup command changed). Project services (`agent/services.py`) are containers that join the sandbox's network namespace, so tests reach them on localhost and other sessions can't; setup waits until they are healthy. An environment that can't start ends the run before the first model call, with the verdict `infra` for tasks. The worker's janitor stops a sandbox after `MPM_SANDBOX_IDLE_MINUTES` idle (it starts again on the next command) and removes sandboxes whose session was deleted.
    - **Task baseline.** For a task, run the test baseline.
@@ -117,7 +117,7 @@ Local development without Docker: SQLite in `./.mpm-data`, no Redis, and command
 
 ## 5. Security boundaries
 
-- **Login.** Login is always required; the first visit creates the admin account. Admin-only actions: projects, integrations, providers.
+- **Login.** Login is always required; the first visit creates the admin account, with the setup code from the install (`MPM_SETUP_TOKEN`). Failed sign-ins are counted in Redis: 10 per address and account, 50 per account, in 15 minutes (`auth/limits.py`). An address comes from `X-Forwarded-For` only if one of our own proxies sent it (`auth/client_address.py`). Admin-only actions: projects, integrations, providers.
 - **Secrets.** Stored encrypted with `MPM_MASTER_KEY` (generated into the data volume if unset), never returned by the API (only hints), never put in the sandbox environment or the prompt.
 - **Sandbox isolation.** A sandbox sees only its own worktree and the repo's git metadata (read-only). Git that writes runs in the worker, hardened against planted hooks and config.
 - **Git credentials.** The GitHub token reaches git through per-process environment config scoped to the connected host: not argv, not the remote URL, not a file. Pushes are never forced.

@@ -21,6 +21,8 @@ export default function SetupPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [tokenRequired, setTokenRequired] = useState(false);
+  const [setupToken, setSetupToken] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -28,7 +30,10 @@ export default function SetupPage() {
     getAuthStatus()
       .then((status) => {
         if (!status.setupRequired) router.replace(status.authenticated ? "/projects" : "/login");
-        else setReady(true);
+        else {
+          setTokenRequired(status.setupTokenRequired);
+          setReady(true);
+        }
       })
       .catch((err: unknown) => {
         setError(err instanceof Error ? err.message : String(err));
@@ -49,7 +54,7 @@ export default function SetupPage() {
     setSubmitting(true);
     setError(null);
     try {
-      await completeSetup(email, password, displayName);
+      await completeSetup(email, password, displayName, setupToken);
       setStep(2);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
@@ -100,6 +105,24 @@ export default function SetupPage() {
         <p className="auth-hint">
           Create the admin account for this install. Everyone who uses MPM here signs in, including on localhost.
         </p>
+        {tokenRequired && (
+          <>
+            <label className="auth-label">
+              Setup code
+              <input
+                className="auth-input"
+                type="password"
+                autoComplete="off"
+                value={setupToken}
+                onChange={(e) => setSetupToken(e.target.value)}
+                required
+              />
+            </label>
+            <p className="auth-hint">
+              Printed by <code>make env</code> during the install, and saved as MPM_SETUP_TOKEN in the server&apos;s .env file.
+            </p>
+          </>
+        )}
         <label className="auth-label">
           Name
           <input

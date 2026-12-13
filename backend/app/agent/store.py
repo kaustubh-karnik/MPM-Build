@@ -71,11 +71,12 @@ def load_info(session_id: str) -> SessionInfo:
 
 
 def claim(session_id: str) -> bool:
-    """Atomically mark a session running. False if another run already holds it."""
+    """Atomically mark a session running. False if it isn't waiting to run: another job got
+    it first, or it was stopped. That makes a duplicate job harmless."""
     with session_scope() as db:
         result = db.execute(
             update(AgentSession)
-            .where(AgentSession.id == session_id, AgentSession.status != "running")
+            .where(AgentSession.id == session_id, AgentSession.status == "queued")
             .values(status="running", status_detail=None, cancel_requested=False, updated_at=utcnow())
         )
         return result.rowcount == 1

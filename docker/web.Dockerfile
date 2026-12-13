@@ -23,8 +23,10 @@ ENV NODE_ENV=production \
     PORT=3000
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
+# Loaded first: appends each visitor's real address to X-Forwarded-For.
+COPY --chown=node:node frontend/nextjs/client-address.cjs ./client-address.cjs
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
     CMD wget -qO- http://127.0.0.1:3000/ >/dev/null || exit 1
-CMD ["node", "server.js"]
+CMD ["node", "--require", "./client-address.cjs", "server.js"]

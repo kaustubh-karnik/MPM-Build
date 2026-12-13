@@ -23,6 +23,9 @@ def _private_data_dir(tmp_path, monkeypatch):
     # Scripted models answer a fixed sequence; tests that want post-session reflection turn it on.
     monkeypatch.setenv("MPM_MEMORY_REFLECTION", "false")
     monkeypatch.setenv("MPM_TASK_REVIEW", "false")  # likewise
+    # The developer's own .env must not change what the tests see.
+    for name in ("MPM_SETUP_TOKEN", "MPM_PUBLIC_URL", "MPM_DOMAIN", "MPM_WEB_BIND", "MPM_API_BIND"):
+        monkeypatch.setenv(name, "")
     reset_mpm_settings_cache()
     yield
     reset_mpm_settings_cache()
@@ -53,10 +56,10 @@ def mpm_env(tmp_path, monkeypatch):
 
 @pytest.fixture()
 def client(mpm_env):
-    from app.auth.service import login_rate_limiter
+    from app.auth.limits import login_limiter
     from app.main import create_app
 
-    login_rate_limiter._failures.clear()
+    login_limiter.memory.clear()
     with TestClient(create_app()) as test_client:
         yield test_client
 

@@ -29,6 +29,8 @@ x-backend: &backend
     MPM_PROJECTS_DIR: /projects
     MPM_MASTER_KEY: ${MPM_MASTER_KEY:-}
     MPM_COOKIE_SECURE: ${MPM_COOKIE_SECURE:-false}
+    # Our own proxies: the only senders whose X-Forwarded-For is believed (sign-in limits).
+    MPM_TRUSTED_PROXIES: ${MPM_TRUSTED_PROXIES:-web,caddy}
     MPM_WORKSPACES_DIR: /workspaces
     # Agent sandboxes: one container per session via the socket proxy below.
     MPM_SANDBOX_DRIVER: ${MPM_SANDBOX_DRIVER:-docker}

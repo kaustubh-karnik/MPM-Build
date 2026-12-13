@@ -19,7 +19,7 @@ from app.agent import gitops, repo_memory, runner, store
 from app.agent.delivery import delivery_out
 from app.agent.events import events_after
 from app.agent.permissions import MODES, always_allow_rule
-from app.agent.sandbox import resolve_driver, sandbox_for
+from app.agent.sandbox import SandboxEnvironmentError, resolve_driver, sandbox_for
 from app.agent.sessions import SessionError, append_event_in, create_session, delete_session_files, rewind
 from app.agent.tasks import task_out
 from app.agent.tools.base import is_binary, project_files
@@ -491,10 +491,13 @@ async def rewind_session(session_id: str, payload: RewindIn, _user: User = Depen
 @router.get("/api/agent/environment")
 async def environment(_user: User = Depends(require_user)):
     """What the UI shows about where commands run."""
-    driver = await resolve_driver()
+    try:
+        driver, problem = await resolve_driver(), None
+    except SandboxEnvironmentError as exc:
+        driver, problem = "refused", str(exc)
     with session_scope() as db:
         projects = db.scalar(select(Project.id).limit(1))
-    return {"sandbox": driver, "isolated": driver == "docker", "hasProjects": projects is not None}
+    return {"sandbox": driver, "isolated": driver == "docker", "problem": problem, "hasProjects": projects is not None}
 
 
 # ---------------------------------------------------------------- repo memory suggestions

@@ -828,8 +828,21 @@ def _timestamp(value: str | None) -> tuple[str, str]:
 
 
 async def resolve_driver() -> str:
-    """'docker' or 'local' for the configured MPM_SANDBOX_DRIVER (auto: docker if reachable)."""
-    configured = get_mpm_settings().sandbox_driver.lower()
+    """'docker' or 'local' for the configured MPM_SANDBOX_DRIVER (auto: docker if reachable).
+
+    When other people can reach this MPM, commands never run outside a container unless the admin says so:
+    "local" is refused, and "auto" means docker, so an unreachable Docker is an error instead of no isolation.
+    """
+    settings = get_mpm_settings()
+    configured = settings.sandbox_driver.lower()
+    if settings.is_public and not settings.allow_unsandboxed:
+        if configured == "local":
+            raise SandboxEnvironmentError(
+                "Refusing to run commands without a sandbox: MPM_SANDBOX_DRIVER=local gives no isolation, and other people "
+                "can reach this MPM (MPM_PUBLIC_URL, MPM_DOMAIN or a bind address is set). Use MPM_SANDBOX_DRIVER=docker, "
+                "or set MPM_ALLOW_UNSANDBOXED=true if you accept the risk."
+            )
+        return "docker"
     if configured in ("docker", "local"):
         return configured
     return "docker" if await docker_available() else "local"

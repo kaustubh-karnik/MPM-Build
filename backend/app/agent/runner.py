@@ -9,17 +9,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import timedelta
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.core.settings import get_mpm_settings
-from app.db.models import AgentSession, new_id, utcnow
+from app.db.models import AgentSession, TaskQueueItem, new_id, utcnow
 from app.db.session import session_scope
 
 log = logging.getLogger(__name__)
 
 _local_tasks: set[asyncio.Task] = set()
 _pool = None
+
+STRANDED_AFTER = timedelta(minutes=2)
 
 
 async def _arq_pool():
@@ -55,6 +58,37 @@ async def dispatch(session_id: str) -> None:
     task = asyncio.create_task(run_session(session_id))
     _local_tasks.add(task)
     task.add_done_callback(_local_tasks.discard)
+
+
+async def requeue_stranded() -> int:
+    """Queue sessions again whose job was lost: Redis restarted, or was down when they were queued.
+
+    A session that is merely waiting for a free slot gets a second job, which does nothing: only one job can
+    claim a session. The fixed job id keeps it to one. Returns how many jobs were added.
+    """
+    from app.agent import tasks
+
+    def find() -> tuple[list[str], list[str]]:
+        with session_scope() as db:
+            sessions = select(AgentSession.id).where(
+                AgentSession.status == "queued", AgentSession.updated_at < utcnow() - STRANDED_AFTER
+            )
+            # Tasks normally start when the one before them ends, which a killed worker never gets to.
+            projects = select(TaskQueueItem.project_id).where(TaskQueueItem.status == "queued").distinct()
+            return list(db.scalars(sessions)), list(db.scalars(projects))
+
+    session_ids, project_ids = await asyncio.to_thread(find)
+    added = 0
+    if session_ids:
+        pool = await _arq_pool()
+        for session_id in session_ids:
+            job = await pool.enqueue_job("run_agent_session", session_id, _job_id=f"agent:{session_id}:requeue")
+            added += job is not None
+    for project_id in project_ids:
+        await tasks.start_next(project_id)  # does nothing while a task of the project is active
+    if added:
+        log.info("queued %d waiting session(s) again", added)
+    return added
 
 
 def request_cancel(session_id: str) -> None:

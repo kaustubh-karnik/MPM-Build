@@ -49,6 +49,8 @@ def _prepare_env(root: Path, sandbox: str) -> None:
         "MPM_SANDBOX_DRIVER": sandbox,
         "MPM_MEMORY_REFLECTION": "false",
         "MPM_TASK_REVIEW": "false",
+        # The developer's .env must not close setup or refuse the local driver.
+        **dict.fromkeys(("MPM_SETUP_TOKEN", "MPM_PUBLIC_URL", "MPM_DOMAIN", "MPM_WEB_BIND", "MPM_API_BIND"), ""),
     })  # fmt: skip
     for name in ("MPM_REDIS_URL", "MPM_MASTER_KEY"):
         os.environ.pop(name, None)

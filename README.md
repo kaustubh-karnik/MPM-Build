@@ -253,12 +253,12 @@ The [architecture guide](ARCHITECTURE.md) covers the data model, permissions, th
 ### Run it
 
 ```bash
-make env       # creates .env with a generated Postgres password and master key
+make env       # creates .env with generated secrets and prints your setup code
 make up        # builds the sandbox image, then docker compose up -d --build
 ```
 
 Open **http://localhost:3000**, then:
-1. Create the admin account.
+1. Create the admin account, using the setup code that `make env` printed.
 2. Under **Settings → Models**, connect a provider.
 3. Under **Projects**, add a repository and start a session. 🎉
 
@@ -368,9 +368,13 @@ In every mode, dangerous commands (`rm -rf /`, `git push --force`, `curl … | s
 |---|:---:|---|
 | `MPM_POSTGRES_PASSWORD` | ✅ | Password for the bundled Postgres |
 | `MPM_MASTER_KEY` | ➖ | Encrypts stored secrets. Generated into the data volume if empty; back it up with the database |
+| `MPM_SETUP_TOKEN` | ➖ | Code needed to create the first admin account. Required when others can reach MPM; `make env` generates it |
 | `MPM_HOST_PROJECTS_DIR` | ✅ | Host folder with your repositories (absolute path) |
 | `MPM_SANDBOX_DRIVER`, `MPM_SANDBOX_IMAGE`, `MPM_SANDBOX_CPUS`, `MPM_SANDBOX_MEMORY_MB` | ➖ | Where and how agent commands run |
 | `MPM_SANDBOX_IDLE_MINUTES` | ➖ | Stop idle sessions' sandboxes after this long (default 10; 0 never) |
+| `MPM_MAX_CONCURRENT_RUNS` | ➖ | Sessions that run at the same time (default 8). Each can use up to `MPM_SANDBOX_MEMORY_MB` plus its services, so use about 2 on an 8 GB server |
+| `MPM_ALLOW_UNSANDBOXED` | ➖ | Allow `MPM_SANDBOX_DRIVER=local` on an MPM others can reach. Off by default, and unsafe |
+| `MPM_TRUSTED_PROXIES` | ➖ | Proxies whose `X-Forwarded-For` is believed (default `web,caddy`). Add your own reverse proxy |
 | `MPM_MEMORY_REFLECTION` | ➖ | Memory suggestions after sessions (on by default) |
 | `MPM_TASK_REVIEW` | ➖ | The reviewer for finished tasks (on by default) |
 | `MPM_PUBLIC_URL` | ➖ | Address of this MPM, used for links in pull requests |
@@ -384,7 +388,7 @@ In every mode, dangerous commands (`rm -rf /`, `git push --force`, `curl … | s
 
 | Boundary | What it means |
 |---|---|
-| **Login** | Always required. The first visit creates the admin account |
+| **Login** | Always required. Creating the first admin account needs the setup code from the install. Failed sign-ins are limited per address and per account |
 | **Secrets** | LLM keys and GitHub and Jira tokens are encrypted with `MPM_MASTER_KEY`. The API never returns them, and they never appear in the sandbox's environment or in a prompt |
 | **Sandbox** | UID 1000, all capabilities dropped, CPU and memory limits, optional network. It sees **only its own worktree** (read-write) and the repository's `.git` (read-only): not your checkout, your other repos or other sessions. Sandboxes can't reach each other over the network |
 | **Approvals** | A convenience, not a boundary: running tests already runs code the agent wrote. The sandbox is the boundary. "Always allow" covers that exact command only |
@@ -393,7 +397,7 @@ In every mode, dangerous commands (`rm -rf /`, `git push --force`, `curl … | s
 | **Health** | `GET /healthz` (process up), `GET /readyz` (database and Redis reachable), `GET /api/system/status` (signed in; includes the worker heartbeat) |
 
 > [!WARNING]
-> Without Docker (`make run-backend`), commands run as local subprocesses with no isolation. Use it for development only.
+> Without Docker (`make run-backend`), commands run as local subprocesses with no isolation. Use it for development only. MPM refuses to do this when other people can reach it.
 
 ---
 

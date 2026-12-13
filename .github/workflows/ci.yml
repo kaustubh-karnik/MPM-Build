@@ -83,11 +83,23 @@ jobs:
           curl -fsS http://127.0.0.1:3000/api/auth/status | grep -q '"setupRequired":true'
       - name: First-run setup, login cookie and authenticated call
         run: |
-          curl -fsS -c cj.txt -H 'Content-Type: application/json' \
-            -d '{"email":"ci@example.com","password":"ci-password-123"}' \
-            http://127.0.0.1:3000/api/auth/setup
+          setup() {
+            curl -sS -o /dev/null -w '%{http_code}' -c cj.txt -H 'Content-Type: application/json' \
+              -d "{\"email\":\"ci@example.com\",\"password\":\"ci-password-123\",\"setupToken\":\"$1\"}" \
+              http://127.0.0.1:3000/api/auth/setup
+          }
+          test "$(setup wrong)" = 403
+          test "$(setup "$(sed -n 's/^MPM_SETUP_TOKEN=//p' .env)")" = 201
           curl -fsS -b cj.txt http://127.0.0.1:3000/api/system/status | tee status.json
           grep -q '"backend":"postgresql+psycopg"' status.json
+      - name: Sign-in limits can't be dodged with a made-up X-Forwarded-For
+        run: |
+          for i in $(seq 1 11); do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 203.0.113.$i" \
+              -H 'Content-Type: application/json' -d '{"email":"ci@example.com","password":"wrong-password"}' \
+              http://127.0.0.1:3000/api/auth/login)
+          done
+          test "$code" = 429
       - name: Worker heartbeat reaches the API
         run: |
           for i in $(seq 1 20); do

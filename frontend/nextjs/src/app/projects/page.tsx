@@ -139,7 +139,7 @@ export default function ProjectsPage() {
   const router = useRouter();
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [adding, setAdding] = useState<"folder" | "git" | null>(null);
-  const [env, setEnv] = useState<{ sandbox: string; isolated: boolean } | null>(null);
+  const [env, setEnv] = useState<{ sandbox: string; isolated: boolean; problem: string | null } | null>(null);
   const [hasMain, setHasMain] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -188,7 +188,8 @@ export default function ProjectsPage() {
         )}
         {env && !env.isolated && (
           <p className="llm-banner">
-            Commands run directly on this machine (no Docker sandbox found). Fine for trying MPM locally; use Docker for isolation.
+            {env.problem ||
+              "Commands run directly on this machine (no Docker sandbox found). Fine for trying MPM locally; use Docker for isolation."}
           </p>
         )}
         {adding && (
