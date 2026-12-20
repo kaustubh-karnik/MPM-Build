@@ -3,7 +3,7 @@
 # Projects can use their own image instead (Project settings → Sandbox image).
 #
 #   docker compose --profile build build sandbox-image     (make sandbox-image)
-FROM node:22-bookworm-slim
+FROM node:25-bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
