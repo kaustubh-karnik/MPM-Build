@@ -3,4 +3,4 @@
 -c requirements.txt
 pytest>=8
 ruff>=0.6
-uv>=0.13
+uv>=0.13.17
