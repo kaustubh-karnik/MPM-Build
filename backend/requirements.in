@@ -1,6 +1,6 @@
 # What MPM needs. After editing, run `make lock`, which writes exact versions and hashes to requirements.txt.
 fastapi>=0.115,<1
-uvicorn[standard]>=0.30
+uvicorn[standard]>=0.58.0
 pydantic>=2.7,<3
 pydantic-settings>=2.6.1
 python-dotenv>=1.0.0
