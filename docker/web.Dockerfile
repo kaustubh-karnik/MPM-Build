@@ -1,11 +1,11 @@
 # MPM web UI (Next.js standalone build).
 # Build context: repository root.
-FROM node:24-alpine AS deps
+FROM node:25-alpine AS deps
 WORKDIR /app
 COPY frontend/nextjs/package.json frontend/nextjs/package-lock.json ./
 RUN npm ci
 
-FROM node:24-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /app
 # Where the Next.js server proxies /api/*. Baked in at build time.
 ARG BACKEND_INTERNAL_URL=http://api:8000
@@ -15,7 +15,7 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY frontend/nextjs/ ./
 RUN npm run build
 
-FROM node:24-alpine AS runtime
+FROM node:25-alpine AS runtime
 WORKDIR /app
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
